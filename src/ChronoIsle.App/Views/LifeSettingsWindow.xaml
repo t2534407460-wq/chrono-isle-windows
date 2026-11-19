@@ -77,7 +77,7 @@
           </Grid>
         </Button>
         <WrapPanel Grid.Row="1" Margin="0,4,0,12">
-          <Button Content="模型与知识库" Tag="ModelSection" Click="Section_Click" Style="{StaticResource Button.Ghost}" Margin="0,0,6,4"/>
+          <Button Content="AI 模型" Tag="ModelSection" Click="Section_Click" Style="{StaticResource Button.Ghost}" Margin="0,0,6,4"/>
           <Button Content="通知与启动" Tag="NotificationSection" Click="Section_Click" Style="{StaticResource Button.Ghost}" Margin="0,0,6,4"/>
           <Button Content="外观与灵动岛" Tag="AppearanceSection" Click="Section_Click" Style="{StaticResource Button.Ghost}" Margin="0,0,6,4"/>
           <Button Content="数据与隐私" Tag="DataSection" Click="Section_Click" Style="{StaticResource Button.Ghost}" Margin="0,0,0,4"/>
@@ -92,21 +92,6 @@
               <TextBlock Text="模型" Style="{StaticResource Text.Secondary}"/><TextBox x:Name="Model" Margin="0,5,0,12"/>
               <TextBlock Text="API Key" Style="{StaticResource Text.Secondary}"/><PasswordBox x:Name="Key" Margin="0,5,0,12"/>
               <DockPanel><Button DockPanel.Dock="Left" Content="测试连接" Click="Test_Click"/><TextBlock x:Name="Result" Foreground="{DynamicResource Brush.Success}" VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap"/></DockPanel>
-            </StackPanel></Border>
-            <Border Style="{StaticResource Card.Standard}" Padding="18" Margin="0,0,0,14"><StackPanel>
-              <TextBlock Text="Obsidian 知识库" Style="{StaticResource Text.SectionTitle}" Margin="0,0,0,6"/>
-              <TextBlock Text="目录留空时自动识别 Obsidian 当前打开的知识库，也可选择其中一个资料目录。" Style="{StaticResource Text.Secondary}" TextWrapping="Wrap"/>
-              <DockPanel Margin="0,8,0,6"><Button DockPanel.Dock="Right" Content="选择目录" Click="BrowseKnowledgeVault_Click" Margin="8,0,0,0"/><TextBox x:Name="KnowledgeVaultPath" AutomationProperties.AutomationId="KnowledgeVaultPath"/></DockPanel>
-              <TextBlock x:Name="KnowledgeVaultStatus" Style="{StaticResource Text.Secondary}" TextWrapping="Wrap"/>
-              <CheckBox x:Name="UseRemoteKnowledge" Content="使用远程项目知识库" Margin="0,14,0,8"/>
-              <TextBlock Text="HTTPS 接口地址" Style="{StaticResource Text.Secondary}"/>
-              <TextBox x:Name="KnowledgeRemoteUrl" Margin="0,5,0,8" IsEnabled="{Binding IsChecked,ElementName=UseRemoteKnowledge}"/>
-              <TextBlock Text="此项目的访问密钥" Style="{StaticResource Text.Secondary}"/>
-              <PasswordBox x:Name="KnowledgeRemoteKey" Margin="0,5,0,8" IsEnabled="{Binding IsChecked,ElementName=UseRemoteKnowledge}"/>
-              <Button x:Name="TestKnowledgeRemote" Content="测试远程知识库" Click="TestKnowledgeRemote_Click" HorizontalAlignment="Left" IsEnabled="{Binding IsChecked,ElementName=UseRemoteKnowledge}"/>
-              <TextBlock x:Name="KnowledgeRemoteStatus" Style="{StaticResource Text.Secondary}" TextWrapping="Wrap" Margin="0,6,0,0"/>
-              <TextBlock Text="启用后直接检索服务器资料。远程不可用时会提示错误；访问密钥在本机加密保存。原文和图片通过同一接口读取。" Style="{StaticResource Text.Secondary}" TextWrapping="Wrap" Margin="0,6,0,0"/>
-              <TextBlock Text="在对话或快问中勾选“知识库问答”。每次提问自动刷新 Markdown 笔记，仅将问题与命中的原文片段发送到上方模型服务。回答保留来源和引文，笔记不会被修改。PDF、图片及隐藏目录不参与检索。" Style="{StaticResource Text.Secondary}" TextWrapping="Wrap" Margin="0,8,0,0"/>
             </StackPanel></Border>
             <Border x:Name="NotificationSection" Style="{StaticResource Card.Standard}" Padding="18" Margin="0,0,0,14">
               <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>

@@ -3,7 +3,6 @@ using System.Net.Http;
 using System.Text;
 using System.Text.RegularExpressions;
 using Markdig;
-using ChronoIsle.App.Services.Knowledge;
 
 namespace ChronoIsle.App.Services.Markdown;
 
@@ -52,7 +51,7 @@ public static class MarkdownDocuments
             await using var file = new FileStream(uri.LocalPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, true);
             return await ReadBounded(file, token);
         }
-        using var response = await RemoteKnowledgeClient.TryReadDocumentAsync(uri, token) ?? await Client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, token);
+        using var response = await Client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, token);
         response.EnsureSuccessStatusCode();
         var media = response.Content.Headers.ContentType?.MediaType;
         if (media?.Contains("html", StringComparison.OrdinalIgnoreCase) == true) throw new IOException("链接返回网页，请使用浏览器打开，或选择 Markdown 原始文件链接。");

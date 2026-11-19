@@ -29,8 +29,6 @@
   <ItemGroup>
     <Compile Include="App.xaml.cs;GlobalAliases.cs;LifeModels.cs" />
     <Compile Include="Services\Domain\*.cs" />
-    <Compile Include="Services\Knowledge\*.cs" />
-    <Compile Remove="Services\Knowledge\ObsidianKnowledgeIndex.cs" />
     <Compile Include="Services\Markdown\*.cs;Views\MarkdownView.cs;Views\MarkdownViewerWindow.cs;Views\WindowWorkArea.cs;Views\DialogLayout.cs" />
     <Compile Include="Services\NativeToastBannerService.cs" />
     <Compile Include="Services\NotificationAppLauncher.cs" />
@@ -53,9 +51,6 @@
     <Compile Include="ViewModels\LifeViewModel.cs;ViewModels\AssistantInputViewModel.cs;Views\AssistantTaskCard.xaml.cs" />
     <Compile Include="Views\Day21HabitPanel.xaml.cs" />
     <Compile Include="Views\LifeMainWindow.xaml.cs;Views\LifeSettingsWindow.xaml.cs;Views\LifeIslandWindow.xaml.cs;Views\IslandNotificationWindow.xaml.cs;Views\LifeManagementWindow.xaml.cs;Views\TrayMenuWindow.xaml.cs;Views\IslandWindowStyles.cs" />
-  </ItemGroup>
-  <ItemGroup>
-    <ProjectReference Include="..\ChronoIsle.Knowledge\ChronoIsle.Knowledge.csproj" />
   </ItemGroup>
   <ItemGroup>
     <ApplicationDefinition Include="App.xaml" />

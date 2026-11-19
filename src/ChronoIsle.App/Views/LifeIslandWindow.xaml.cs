@@ -253,7 +253,6 @@ public partial class LifeIslandWindow : Window
         networkSpeedTest.SnapshotChanged += networkSpeedTestSnapshotChanged;
         this.assistant = assistant;
         QuickAskTaskCard.DataContext = assistant;
-        QuickAskKnowledgeMode.DataContext = assistant;
         QuickAskLegacyConfirmation.DataContext = assistant;
         media.SnapshotChanged += _ =>
         {

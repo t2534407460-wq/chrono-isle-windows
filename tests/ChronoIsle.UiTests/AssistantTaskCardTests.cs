@@ -8,6 +8,7 @@ using ChronoIsle.App.Services;
 using ChronoIsle.App.Services.Commanding;
 using ChronoIsle.App.ViewModels;
 using ChronoIsle.App.Views;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace ChronoIsle.UiTests;
 
@@ -166,7 +167,10 @@ public sealed class AssistantTaskCardTests
                 VerifyContinuePlanningButton(data, Path.Combine(directory, "life.db"), card, output);
                 VerifyItemSelectionButtons(data, card);
                 LayoutRefreshChecks.Verify(themeService, output);
-                KnowledgeUiChecks.Verify(data, themeService, output);
+                vm.BeginQuickAskConversation();
+                using var services = new ServiceCollection().BuildServiceProvider();
+                MaximizedChatWindowChecks.Verify(vm, services, output);
+                MarkdownUiChecks.Verify(vm, services, themeService, output);
             }
             catch (Exception e) { completed.TrySetException(e); }
             finally

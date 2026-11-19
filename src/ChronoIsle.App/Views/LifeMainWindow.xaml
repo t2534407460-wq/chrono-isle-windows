@@ -77,7 +77,7 @@
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <StackPanel Margin="0,0,16,0">
                 <TextBlock Text="对话" Style="{StaticResource Text.SectionTitle}"/>
-                <TextBlock Text="{Binding ChatDescription}" Style="{StaticResource Text.Tertiary}" Margin="0,5,0,0"/>
+                <TextBlock Text="用一句话新增、修改、删除或查询你的事项" Style="{StaticResource Text.Tertiary}" Margin="0,5,0,0"/>
               </StackPanel>
               <TextBlock Grid.Column="1" Text="{Binding Status}" Style="{StaticResource Text.Tertiary}" VerticalAlignment="Top" MaxWidth="160" Margin="0,2,0,0"/>
             </Grid>
@@ -105,7 +105,7 @@
             <StackPanel Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="28" MaxWidth="420" IsHitTestVisible="False">
               <StackPanel.Style><Style TargetType="StackPanel"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Messages.Count}" Value="0"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></StackPanel.Style>
               <TextBlock Text="从一件想做的事开始" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource Brush.TextPrimary}" TextAlignment="Center"/>
-              <TextBlock Text="安排日程、整理待办，或查阅你的知识库。" Style="{StaticResource Text.Secondary}" Margin="0,12,0,0" TextAlignment="Center"/>
+              <TextBlock Text="安排日程、整理待办，或查看今天的事项。" Style="{StaticResource Text.Secondary}" Margin="0,12,0,0" TextAlignment="Center"/>
             </StackPanel>
             <ScrollViewer Grid.Row="3" MaxHeight="220" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel MaxWidth="820">
               <views:AssistantTaskCard Margin="24,0,24,12"/>
@@ -121,16 +121,12 @@
                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                 <Grid>
                   <TextBox x:Name="ChatInputBox" AutomationProperties.AutomationId="ChatInput" Text="{Binding ChatInput,UpdateSourceTrigger=PropertyChanged}" Background="Transparent" BorderThickness="0" Style="{StaticResource TextBox.ChatComposer}" AcceptsReturn="True" TextWrapping="Wrap" TextChanged="ChatInput_TextChanged" SizeChanged="ChatInput_SizeChanged" ToolTip="输入你的问题，或使用 / 快速指令"/>
-                  <TextBlock Text="{Binding ChatHint}" IsHitTestVisible="False" Foreground="{DynamicResource Brush.TextTertiary}" VerticalAlignment="Top" Margin="10,8" TextWrapping="Wrap"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Text,ElementName=ChatInputBox}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
+                  <TextBlock Text="例如：把睡觉提醒改到凌晨两点，或查看今天的事项" IsHitTestVisible="False" Foreground="{DynamicResource Brush.TextTertiary}" VerticalAlignment="Top" Margin="10,8" TextWrapping="Wrap"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Text,ElementName=ChatInputBox}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
                 </Grid>
-                <Grid Grid.Row="1" Margin="4,6,2,2">
-                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                  <CheckBox Content="知识库问答" IsChecked="{Binding IsKnowledgeMode}" IsEnabled="{Binding CanChangeKnowledgeMode}" AutomationProperties.AutomationId="KnowledgeModeToggle" VerticalAlignment="Center" Foreground="{DynamicResource Brush.TextSecondary}"/>
-                  <StackPanel Grid.Column="1" Orientation="Horizontal">
-                    <Button Content="停止" Command="{Binding StopGeneratingCommand}" Visibility="{Binding IsSending,Converter={StaticResource Visible}}" Style="{StaticResource Button.Secondary}" Margin="0,0,8,0"/>
-                    <Button Content="发送 ↑" Command="{Binding SendCommand}" AutomationProperties.AutomationId="ChatSendButton" Style="{StaticResource Button.Primary}" Padding="14,7"/>
-                  </StackPanel>
-                </Grid>
+                <StackPanel Grid.Row="1" Margin="4,6,2,2" HorizontalAlignment="Right" Orientation="Horizontal">
+                  <Button Content="停止" Command="{Binding StopGeneratingCommand}" Visibility="{Binding IsSending,Converter={StaticResource Visible}}" Style="{StaticResource Button.Secondary}" Margin="0,0,8,0"/>
+                  <Button Content="发送 ↑" Command="{Binding SendCommand}" AutomationProperties.AutomationId="ChatSendButton" Style="{StaticResource Button.Primary}" Padding="14,7"/>
+                </StackPanel>
               </Grid>
             </Border>
           </Grid>

@@ -1,7 +1,6 @@
 using System.IO;
 using System.Net.Http;
 using System.Windows.Media.Imaging;
-using ChronoIsle.App.Services.Knowledge;
 
 namespace ChronoIsle.App.Services.Markdown;
 
@@ -42,7 +41,7 @@ public static class MarkdownImages
             }
             else
             {
-                using var response = await RemoteKnowledgeClient.TryReadDocumentAsync(uri, token) ?? await Client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, token);
+                using var response = await Client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, token);
                 response.EnsureSuccessStatusCode();
                 if (response.Content.Headers.ContentLength > MaxBytes) throw new IOException("图片超过 16 MiB，无法预览。");
                 await using var stream = await response.Content.ReadAsStreamAsync(token);

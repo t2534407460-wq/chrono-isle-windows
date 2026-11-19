@@ -12,7 +12,6 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using ChronoIsle.App.Services;
 using ChronoIsle.App.Services.Commanding;
-using ChronoIsle.App.Services.Knowledge;
 using ChronoIsle.App.Services.Persistence;
 using ChronoIsle.App.Services.Productivity;
 using ChronoIsle.App.Services.ImportExport;
@@ -139,8 +138,7 @@ public sealed class HistoryAndAccountWindowTests
     {
         using var reminders = new ReminderService(data, preferences, new WindowsNotificationService());
         var settings = new LifeSettingsWindow(new ProviderSettingsService(), preferences, reminders, new OpenAiChatService(),
-            new AutoStartService(null!, null!, () => null), data, new AssistantCommandPipeline(Path.Combine(path, "life.db")), theme, client, sync,
-            knowledgeSettings: new KnowledgeBaseSettingsService(path))
+            new AutoStartService(null!, null!, () => null), data, new AssistantCommandPipeline(Path.Combine(path, "life.db")), theme, client, sync)
         { Left = -32000, Top = -32000, ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual };
         try
         {

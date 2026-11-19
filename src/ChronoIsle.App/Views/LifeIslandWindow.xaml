@@ -601,7 +601,6 @@
                   </StackPanel>
                 </Grid>
                 <TextBlock x:Name="QuickAskStatus" Text="准备就绪" Foreground="{DynamicResource Brush.TextTertiary}" FontSize="12" Margin="0,5,0,10"/>
-                <CheckBox x:Name="QuickAskKnowledgeMode" Content="知识库问答 · 相关原文会发送到模型" IsChecked="{Binding IsKnowledgeMode}" IsEnabled="{Binding CanChangeKnowledgeMode}" Foreground="{DynamicResource Brush.TextSecondary}" FontSize="12" AutomationProperties.AutomationId="QuickAskKnowledgeModeToggle" Margin="0,0,0,10"/>
                 <Border Background="Transparent" BorderBrush="{DynamicResource Brush.StrokeSoft}" BorderThickness="0,1,0,1" CornerRadius="0" Padding="4,10" MinHeight="96" MaxHeight="220">
                   <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <views:MarkdownView x:Name="QuickAskAnswer" Markdown="输入一个问题，回答会在这里流式显示。" IsReadOnly="True">
