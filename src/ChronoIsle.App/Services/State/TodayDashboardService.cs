@@ -16,7 +16,13 @@ public sealed record TodayDashboardItem(
     DateTimeOffset? ScheduledAtUtc,
     LifePriority Priority,
     bool IsReadOnly,
-    int OverdueGraceMinutes = 5);
+    int OverdueGraceMinutes = 5,
+    string? SourceKind = null)
+{
+    public ItemNavigationTarget NavigationTarget => SourceKind is { } kind
+        ? new(Id, kind)
+        : ItemNavigationTarget.From(Id, Kind);
+}
 
 public sealed record TodayDashboardSnapshot(
     DateTimeOffset GeneratedAtUtc,

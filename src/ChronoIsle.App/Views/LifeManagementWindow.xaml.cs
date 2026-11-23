@@ -35,7 +35,7 @@ public partial class LifeManagementWindow : Window
     int recommendationMinutes = 30;
     EnergyLevel recommendationEnergy = EnergyLevel.Medium;
 
-    public LifeManagementWindow(LifeDataService data, ReminderService reminders, FocusService focus, TaskAttributesService taskAttributes, MarkdownItemTransferService markdownTransfer, Day21HabitClient? day21 = null)
+    public LifeManagementWindow(LifeDataService data, ReminderService reminders, FocusService focus, TaskAttributesService taskAttributes, MarkdownItemTransferService markdownTransfer, Day21HabitClient? day21 = null, SmesWorkItemStore? smes = null)
     {
         InitializeComponent();
         this.data = data;
@@ -48,6 +48,7 @@ public partial class LifeManagementWindow : Window
         day21Tab.Click += (_, _) => OpenDay21Sources();
         ((StackPanel)NowTab.Parent).Children.Add(day21Tab);
         if (day21 is not null) Day21Sources.Initialize(day21);
+        InitializeSmes(smes);
     }
 
     void DownloadTemplate_Click(object sender, RoutedEventArgs e)
@@ -145,8 +146,14 @@ public partial class LifeManagementWindow : Window
     void Close_Click(object sender, RoutedEventArgs e) => Close();
     public void OpenItem(ItemNavigationTarget target)
     {
+        if (target.Kind == SmesWorkItem.NavigationKind)
+        {
+            OpenSmes(target.Id);
+            return;
+        }
         itemToLocate = target;
         showingDay21 = false;
+        showingSmes = false;
         showingArchive = false;
         showingRecommendations = false;
         if (IsLoaded) RefreshItems();
@@ -155,6 +162,7 @@ public partial class LifeManagementWindow : Window
     public void OpenDay21Sources()
     {
         itemToLocate = null;
+        showingSmes = false;
         showingDay21 = true;
         showingRecommendations = showingArchive = false;
         selected.Clear();
@@ -163,6 +171,14 @@ public partial class LifeManagementWindow : Window
 
     void RefreshItems()
     {
+        if (showingSmes)
+        {
+            var expandId = itemToLocate?.Id;
+            itemToLocate = null;
+            UpdatePageTabs();
+            RefreshSmes(force: true, expandId);
+            return;
+        }
         if (showingDay21) { UpdatePageTabs(); return; }
         data.ArchiveCompletedAndOverdue();
         UpdatePageTabs();
@@ -185,6 +201,7 @@ public partial class LifeManagementWindow : Window
         Items.Children.Clear();
         itemRows.Clear();
         itemRowsById.Clear();
+        if (!showingRecommendations) AddSmesItemsToOverview();
 
         if (showingRecommendations)
         {
@@ -253,6 +270,7 @@ public partial class LifeManagementWindow : Window
     void ActiveTab_Click(object sender, RoutedEventArgs e)
     {
         showingDay21 = false;
+        showingSmes = false;
         showingArchive = false;
         showingRecommendations = false;
         selected.Clear();
@@ -265,6 +283,7 @@ public partial class LifeManagementWindow : Window
     {
         itemToLocate = null;
         showingDay21 = false;
+        showingSmes = false;
         showingArchive = false;
         showingRecommendations = true;
         selected.Clear();
@@ -274,6 +293,7 @@ public partial class LifeManagementWindow : Window
     void ArchiveTab_Click(object sender, RoutedEventArgs e)
     {
         showingDay21 = false;
+        showingSmes = false;
         showingArchive = true;
         showingRecommendations = false;
         selected.Clear();
@@ -291,6 +311,7 @@ public partial class LifeManagementWindow : Window
     void UpdateRecommendationContext()
     {
         showingDay21 = false;
+        showingSmes = false;
         if (RecommendationMinutes.SelectedItem is ComboBoxItem { Tag: string minutes } && int.TryParse(minutes, out var parsedMinutes))
             recommendationMinutes = parsedMinutes;
         if (RecommendationEnergy.SelectedItem is ComboBoxItem { Tag: string energy } && Enum.TryParse<EnergyLevel>(energy, out var parsedEnergy))
@@ -303,15 +324,24 @@ public partial class LifeManagementWindow : Window
 
     void UpdatePageTabs()
     {
+        var showingExternal = showingDay21 || showingSmes;
         SetTabState(day21Tab, showingDay21);
+        SetTabState(smesTab, showingSmes);
         Day21Scroller.Visibility = showingDay21 ? Visibility.Visible : Visibility.Collapsed;
-        ItemsScroller.Visibility = showingDay21 ? Visibility.Collapsed : Visibility.Visible;
-        LocalActions.Visibility = showingDay21 ? Visibility.Collapsed : Visibility.Visible;
+        SmesPane.Visibility = showingSmes ? Visibility.Visible : Visibility.Collapsed;
+        ManagementIntro.Visibility = showingSmes ? Visibility.Collapsed : Visibility.Visible;
+        ManagementTabs.Margin = showingSmes ? new Thickness(0) : new Thickness(0, 16, 0, 0);
+        ManagementBody.Margin = showingSmes ? new Thickness(20, 0, 20, 10) : new Thickness(24, 0, 24, 22);
+        ItemsScroller.Visibility = showingExternal ? Visibility.Collapsed : Visibility.Visible;
+        LocalActions.Visibility = showingExternal ? Visibility.Collapsed : Visibility.Visible;
         SetTabState(NowTab, showingRecommendations && !showingArchive);
-        SetTabState(ActiveTab, !showingArchive && !showingRecommendations && !showingDay21);
+        SetTabState(ActiveTab, !showingArchive && !showingRecommendations && !showingExternal);
         SetTabState(ArchiveTab, showingArchive);
-        RecommendationContext.Visibility = showingRecommendations && !showingArchive && !showingDay21 ? Visibility.Visible : Visibility.Collapsed;
+        RecommendationContext.Visibility = showingRecommendations && !showingArchive && !showingExternal ? Visibility.Visible : Visibility.Collapsed;
         ArchiveSelected.Visibility = showingArchive ? Visibility.Collapsed : Visibility.Visible;
+        if (showingSmes || !showingArchive && !showingRecommendations && !showingExternal && smesStore is not null)
+            smesRefresh.Start();
+        else smesRefresh.Stop();
     }
 
     void SetTabState(Button tab, bool isSelected)

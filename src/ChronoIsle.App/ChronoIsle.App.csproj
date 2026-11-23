@@ -50,6 +50,7 @@
     <Compile Include="Services\SchedulingV2\*.cs" />
     <Compile Include="ViewModels\LifeViewModel.cs;ViewModels\AssistantInputViewModel.cs;Views\AssistantTaskCard.xaml.cs" />
     <Compile Include="Views\Day21HabitPanel.xaml.cs" />
+    <Compile Include="Views\LifeManagementSmes.cs" />
     <Compile Include="Views\LifeMainWindow.xaml.cs;Views\LifeSettingsWindow.xaml.cs;Views\LifeIslandWindow.xaml.cs;Views\IslandNotificationWindow.xaml.cs;Views\LifeManagementWindow.xaml.cs;Views\TrayMenuWindow.xaml.cs;Views\IslandWindowStyles.cs" />
   </ItemGroup>
   <ItemGroup>
@@ -66,6 +67,7 @@
   </ItemGroup>
   <ItemGroup>
     <!-- Sparse identity logos are resolved beside the executable, outside the identity package. -->
+    <Content Include="Integrations\smes-shimo.mjs" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="ThirdPartyNotices\*.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\..\installer\package-identity\resources.pri" Link="resources.pri" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\..\installer\package-identity\Assets\*.png" Link="Assets\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

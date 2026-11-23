@@ -49,6 +49,7 @@ public partial class App : System.Windows.Application
         collection.AddSingleton<ProviderSettingsService>();
         collection.AddSingleton<LifePreferencesService>();
         collection.AddSingleton<ChronoIsle.App.Services.Sync.CloudAccountClient>();
+        collection.AddSingleton<ChronoIsle.App.Services.Sync.SmesWorkItemStore>();
         collection.AddSingleton(provider => new ChronoIsle.App.Services.Sync.Day21HabitClient(
             provider.GetRequiredService<ChronoIsle.App.Services.Sync.CloudAccountClient>(), provider.GetRequiredService<LifeDataService>()));
         collection.AddSingleton(provider => new ChronoIsle.App.Services.Sync.CloudSyncService(
@@ -127,7 +128,10 @@ public partial class App : System.Windows.Application
 
         var uiTestMode = string.Equals(Environment.GetEnvironmentVariable("CHRONOISLE_UI_TEST_MODE"), "1", StringComparison.Ordinal);
         if (!uiTestMode)
+        {
             services.GetRequiredService<AutoStartService>().Initialize();
+            StartSmesSync();
+        }
         var notifications = services.GetRequiredService<WindowsNotificationService>();
         if (!uiTestMode)
             notifications.Register();
@@ -150,7 +154,6 @@ public partial class App : System.Windows.Application
         island.SettingsRequested += (_, _) => Dispatcher.BeginInvoke(OpenLifeSettings);
         island.ManageRequested += (_, _) => Dispatcher.BeginInvoke(() => OpenLifeManagement());
         island.ReportsRequested += (_, _) => Dispatcher.BeginInvoke(OpenLifeReports);
-        island.Day21Requested += (_, _) => Dispatcher.BeginInvoke(OpenDay21Management);
         island.RecommendationsRequested += (_, _) => Dispatcher.BeginInvoke(OpenLifeRecommendations);
         island.ItemDetailsRequested += (_, target) => Dispatcher.BeginInvoke(() => OpenLifeManagement(target));
         island.ChatRequested += (_, text) => Dispatcher.BeginInvoke(() =>
@@ -277,13 +280,6 @@ public partial class App : System.Windows.Application
         OpenStandalonePage(new HistoryReportWindow(new HistoryReportService(runtime.WriteQueue), services!.GetRequiredService<ChronoIsle.App.Services.Sync.Day21HabitClient>()));
     }
 
-    void OpenDay21Management()
-    {
-        var page = services!.GetRequiredService<LifeManagementWindow>();
-        page.OpenDay21Sources();
-        OpenStandalonePage(page);
-    }
-
     void OpenLifeRecommendations()
     {
         var page = services!.GetRequiredService<LifeManagementWindow>();
@@ -347,6 +343,9 @@ public partial class App : System.Windows.Application
     {
         try
         {
+            smesSyncTimer?.Stop();
+            smesSyncLifetime.Cancel();
+            smesSyncLifetime.Dispose();
             (services?.GetService<ReminderService>() as IDisposable)?.Dispose();
             (services?.GetService<LifeTrayService>() as IDisposable)?.Dispose();
             (services as IDisposable)?.Dispose();
@@ -357,5 +356,24 @@ public partial class App : System.Windows.Application
             instanceMutex = null;
             base.OnExit(e);
         }
+    }
+
+    readonly CancellationTokenSource smesSyncLifetime = new();
+    DispatcherTimer? smesSyncTimer;
+
+    void StartSmesSync()
+    {
+        var store = services!.GetRequiredService<ChronoIsle.App.Services.Sync.SmesWorkItemStore>();
+        var token = smesSyncLifetime.Token;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+        timer.Tick += async (_, _) =>
+        {
+            timer.Stop();
+            timer.Interval = TimeSpan.FromMinutes(5);
+            await store.SynchronizeAutomaticallyAsync(token);
+            if (!token.IsCancellationRequested) timer.Start();
+        };
+        smesSyncTimer = timer;
+        timer.Start();
     }
 }

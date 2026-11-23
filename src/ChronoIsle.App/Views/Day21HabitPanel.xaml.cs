@@ -13,7 +13,6 @@ public partial class Day21HabitPanel : System.Windows.Controls.UserControl
 {
     Day21HabitClient? client;
     bool busy;
-    bool dashboardPresentation;
     public bool ShowHistory { get; set; }
     public Day21HabitPanel()
     {
@@ -22,48 +21,16 @@ public partial class Day21HabitPanel : System.Windows.Controls.UserControl
         Loaded += (_, _) => { Render(); if (IsVisible && client?.LoggedIn == true) Refresh_Click(this, new RoutedEventArgs()); };
     }
     public void Initialize(Day21HabitClient value) { client = value; Render(); }
-    public void UseDashboardLayout()
-    {
-        dashboardPresentation = true;
-        SourceHeader.Children[0].Visibility = Visibility.Collapsed;
-        SourceLayout.Children.Remove(SourceStatus);
-        SourceHeader.Children.Add(SourceStatus);
-        SourceLayout.Margin = new Thickness(0);
-        SourceStatus.Margin = new Thickness(0);
-        SourceStatus.VerticalAlignment = VerticalAlignment.Center;
-        SourceStatus.FontSize = 11;
-        SourceStatus.TextWrapping = TextWrapping.NoWrap;
-        SourceStatus.TextTrimming = TextTrimming.CharacterEllipsis;
-        SourceHeader.Margin = new Thickness(0, 0, 0, 5);
-        RefreshSource.Content = "刷新";
-        RefreshSource.MinHeight = 26;
-        RefreshSource.FontSize = 11;
-        RefreshSource.Padding = new Thickness(8, 2, 8, 2);
-        RefreshSource.Margin = new Thickness(8, 0, 0, 0);
-        Render();
-    }
     async void Refresh_Click(object sender, RoutedEventArgs e) => await Run(async () =>
-    { if (client is null) throw new InvalidOperationException("来源服务尚未初始化。"); await client.RefreshAsync(); SourceMessage.Text = dashboardPresentation ? "" : "来源记录已刷新。"; });
+    { if (client is null) throw new InvalidOperationException("来源服务尚未初始化。"); await client.RefreshAsync(); SourceMessage.Text = "来源记录已刷新。"; });
     void Account_Click(object sender, RoutedEventArgs e) { if (Application.Current is App app) app.OpenLifeSettings(); }
     public void Render()
     {
         SourceCards.Children.Clear(); RequestIssues.Children.Clear();
         OpenAccount.Visibility = client?.LoggedIn == true ? Visibility.Collapsed : Visibility.Visible;
-        if (dashboardPresentation)
-        {
-            RequestIssues.Margin = new Thickness(0);
-            SourceCards.Margin = new Thickness(0);
-            SourceMessage.Margin = new Thickness(0);
-            RefreshSource.Visibility = client?.LoggedIn == true ? Visibility.Visible : Visibility.Collapsed;
-        }
         if (client?.LoggedIn != true) { SourceStatus.Text = "在设置头像入口登录，与21day使用同一个邮箱账号。"; return; }
         var requests = client.Requests();
         SourceStatus.Text = client.LastFetched is { } at ? $"来源快照：{at.ToLocalTime():MM-dd HH:mm:ss} · {client.TimeZoneId}；离线显示缓存" : "尚未获取来源记录。请确认手机已登录并同步习惯。";
-        if (dashboardPresentation)
-        {
-            SourceStatus.ToolTip = SourceStatus.Text;
-            if (client.LastFetched is { } fetched) SourceStatus.Text = $"更新于 {fetched.ToLocalTime():MM-dd HH:mm}";
-        }
         foreach (var request in requests)
         {
             var content = new StackPanel();
@@ -82,20 +49,8 @@ public partial class Day21HabitPanel : System.Windows.Controls.UserControl
         foreach (var card in cards)
         {
             count++; var content = new StackPanel();
-            if (dashboardPresentation)
-            {
-                var heading = new DockPanel();
-                var name = Text(card.Name, "Brush.TextPrimary", 13, true);
-                name.MaxWidth = 160; name.TextWrapping = TextWrapping.NoWrap; name.TextTrimming = TextTrimming.CharacterEllipsis; name.ToolTip = card.Name;
-                name.Margin = new Thickness(0, 0, 12, 3); DockPanel.SetDock(name, Dock.Left); heading.Children.Add(name);
-                var details = Text(card.Summary, "Brush.TextSecondary"); details.ToolTip = $"{card.Day} · {card.Summary}";
-                heading.Children.Add(details); content.Children.Add(heading);
-            }
-            else
-            {
-                content.Children.Add(Text(card.Name, "Brush.TextPrimary", 15, true));
-                content.Children.Add(Text($"{card.Day} · {card.Summary}", "Brush.TextSecondary"));
-            }
+            content.Children.Add(Text(card.Name, "Brush.TextPrimary", 15, true));
+            content.Children.Add(Text($"{card.Day} · {card.Summary}", "Brush.TextSecondary"));
             if (ShowHistory)
             {
                 foreach (var entry in card.Data.GetProperty("entries").EnumerateObject().OrderByDescending(p => p.Name))
@@ -104,7 +59,7 @@ public partial class Day21HabitPanel : System.Windows.Controls.UserControl
             }
             else
             {
-                var actions = new WrapPanel { Margin = new Thickness(0, dashboardPresentation ? 3 : 9, 0, 0) };
+                var actions = new WrapPanel { Margin = new Thickness(0, 9, 0, 0) };
                 var hasPending = requests.Any(r => r.SourceId == card.SourceId);
                 foreach (var action in card.Actions.Distinct())
                 {
@@ -134,15 +89,7 @@ public partial class Day21HabitPanel : System.Windows.Controls.UserControl
                 content.Children.Add(actions);
                 if (card.Timer is not null && !OwnTimer(card)) content.Children.Add(Text("计时由另一设备负责；在本机结束前请在线接管。", "Brush.Warning"));
             }
-            var sourceCard = Card(content, "Brush.Card");
-            if (dashboardPresentation)
-            {
-                sourceCard.Padding = new Thickness(0, 4, 0, 0);
-                sourceCard.CornerRadius = new CornerRadius(0);
-                sourceCard.BorderThickness = new Thickness(0);
-                sourceCard.Margin = new Thickness(0, 0, 0, 4);
-            }
-            SourceCards.Children.Add(sourceCard);
+            SourceCards.Children.Add(Card(content, "Brush.Card"));
         }
         if (count == 0) SourceCards.Children.Add(Text("没有已同步的21day习惯。请先在手机创建习惯并同步。", "Brush.TextSecondary"));
     }
@@ -179,7 +126,7 @@ public partial class Day21HabitPanel : System.Windows.Controls.UserControl
         finally { busy = false; RefreshSource.IsEnabled = true; SourceCards.IsEnabled = true; RequestIssues.IsEnabled = true; SourceBusy.Visibility = Visibility.Collapsed; Render(); }
     }
     void Error(string message) { SourceMessage.Text = message; SourceMessage.SetResourceReference(TextBlock.ForegroundProperty, "Brush.Danger"); }
-    Button ActionButton(string label) => new() { Content = label, Style = (Style)FindResource("Button.Secondary"), Padding = dashboardPresentation ? new Thickness(8, 3, 8, 3) : new Thickness(10, 5, 10, 5), MinHeight = dashboardPresentation ? 28 : 32, Margin = new Thickness(0, 0, 7, dashboardPresentation ? 3 : 6) };
+    Button ActionButton(string label) => new() { Content = label, Style = (Style)FindResource("Button.Secondary"), Padding = new Thickness(10, 5, 10, 5), MinHeight = 32, Margin = new Thickness(0, 0, 7, 6) };
     static TextBlock Text(string text, string brush, double size = 12, bool bold = false)
     { var value = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = size, FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal, Margin = new Thickness(0, 0, 0, 5) }; value.SetResourceReference(TextBlock.ForegroundProperty, brush); return value; }
     static Border Card(UIElement content, string brush)

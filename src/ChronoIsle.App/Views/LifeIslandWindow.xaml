@@ -500,7 +500,6 @@
                         AutomationProperties.AutomationId="IslandSettingsButton"/>
               </StackPanel>
             </Grid>
-            <views:Day21HabitPanel x:Name="Day21SourcePanel" Visibility="Collapsed"/>
             <Border RenderOptions.ClearTypeHint="Enabled" x:Name="CalendarPanel" Background="{DynamicResource Brush.Card}" BorderBrush="{DynamicResource Brush.StrokeSoft}" BorderThickness="1" CornerRadius="14" Margin="12,0,12,12" Padding="16">
               <StackPanel>
                 <Grid>

@@ -77,12 +77,24 @@ public sealed class TodayDashboardCardTests
                 var assistant = new LifeViewModel(data, null!, null!, null!, null!);
                 using var account = new CloudAccountClient(Path.Combine(directory, "account"), new AccountStub());
                 CompleteRequest(() => account.LoginAsync("qa@example.test", "Synthetic-password1!"));
-                var sourceStub = new SourceStub();
-                using var source = new Day21HabitClient(account, data, sourceStub);
-                CompleteRequest(() => source.RefreshAsync());
+                var store = new SmesWorkItemStore(account, data, directory, () => DateTimeOffset.UtcNow);
+                const string assignee = "验收执行人";
+                var overdueSmes = new SmesSourceRecord("smes-overdue", assignee, "验收 sMES 单", null, null, null, "7.0",
+                    DateOnly.FromDateTime(DateTime.UtcNow.AddHours(8)).AddDays(-1), "进行中", null, null, null, null);
+                var futureSmes = overdueSmes with { Id = "smes-future", Title = "未来 sMES 单", DueDate = overdueSmes.DueDate!.Value.AddDays(4) };
+                var formalSmes = overdueSmes with { Id = "smes-formal", Title = "待正式区验收单", Progress = "已完成", UpdateProgress = ["测试区"] };
+                var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+                File.WriteAllText(Path.Combine(directory, "connection.json"), JsonSerializer.Serialize(new SmesConnection("qa@example.test", assignee), json));
+                void ImportSmes(SmesSourceRecord[] records)
+                {
+                    File.WriteAllText(Path.Combine(directory, "snapshot.json"),
+                        JsonSerializer.Serialize(new SmesSnapshot(assignee, DateTimeOffset.UtcNow, records), json));
+                    store.Refresh();
+                }
+                ImportSmes([overdueSmes, futureSmes, formalSmes]);
                 island = new(data, reminders, new ChinaStatutoryHolidayCalendar(), new TodayDashboardService(data), focus,
                     reports, new IslandStateCoordinator(), attributes, preferences, theme, media, audio, telemetry, fps,
-                    assistant, network, new NamingSuggestionService(null!, null!), source);
+                    assistant, network, new NamingSuggestionService(null!, null!), store);
                 Invoke(island, "InitializeTodayDashboard");
                 island.EnableWeeklyReportHistory();
                 Invoke(island, "ShowTodayDashboard");
@@ -99,6 +111,11 @@ public sealed class TodayDashboardCardTests
                 host.Show(); Pump(host);
                 var minute = (System.Windows.Controls.ComboBox)island.FindName("MinuteSelector");
                 Invoke(island, "ShowCalendarDashboard"); Pump(host);
+                Invoke(island, "BuildDayAgenda"); Pump(host);
+                var agendaText = Descendants<TextBlock>((StackPanel)island.FindName("DayAgendaList")).Select(text => text.Text).ToArray();
+                Assert.Contains(overdueSmes.Title, agendaText);
+                Assert.Contains(agendaText, text => text.Contains("待报工"));
+                Assert.DoesNotContain(formalSmes.Title, agendaText);
                 minute.ApplyTemplate();
                 Assert.NotNull(minute.Template.FindName("PART_Popup", minute));
                 for (var value = 0; value < 60; value++) minute.Items.Add(value.ToString("00"));
@@ -118,16 +135,13 @@ public sealed class TodayDashboardCardTests
                 Invoke(island, "ShowTodayDashboard"); Pump(host);
                 var cardIds = Descendants<Border>(root).Select(AutomationProperties.GetAutomationId).Where(id => id.StartsWith("TodayCard-", StringComparison.Ordinal)).ToArray();
                 Assert.Equal(4, cardIds.Length);
-                Assert.Equal(new[] { "TodayCard-workbench", "TodayCard-conversations", "TodayCard-day21", "TodayCard-reports" }, cardIds);
+                Assert.Equal(new[] { "TodayCard-workbench", "TodayCard-smes", "TodayCard-conversations", "TodayCard-reports" }, cardIds);
+                Assert.DoesNotContain(Descendants<TextBlock>(Body(root, "smes")), text => text.Text == formalSmes.Title);
                 Assert.True(root.ActualHeight < 820, $"Fully expanded content is too tall: {root.ActualHeight}");
-                Assert.Contains("TodayCard-day21", cardIds);
-                var day21 = (Day21HabitPanel)island.FindName("Day21SourcePanel");
-                Assert.True(day21.IsVisible);
-                Assert.True(Card(root, "day21").IsAncestorOf(day21));
-                var reportNavigation = 0; var day21Navigation = 0; var recommendations = 0; var chatNavigation = 0; var workbenchNavigation = 0;
+                Assert.Null(island.FindName("Day21SourcePanel"));
+                var reportNavigation = 0; var recommendations = 0; var chatNavigation = 0; var workbenchNavigation = 0;
                 ItemNavigationTarget? selectedItem = null;
                 island.ReportsRequested += (_, _) => reportNavigation++;
-                island.Day21Requested += (_, _) => day21Navigation++;
                 island.RecommendationsRequested += (_, _) => recommendations++;
                 island.OpenRequested += (_, _) => chatNavigation++;
                 island.ManageRequested += (_, _) => workbenchNavigation++;
@@ -148,7 +162,7 @@ public sealed class TodayDashboardCardTests
                     Pump(host);
                     foreach (var id in cardIds) Assert.Equal(Visibility.Collapsed, Body(root, id[10..]).Visibility);
                     Invoke(island, "BuildTodayDashboard");
-                    Invoke(island, "ShowCalendarDashboard"); Assert.False(day21.IsVisible);
+                    Invoke(island, "ShowCalendarDashboard"); Assert.False(Card(root, "smes").IsVisible);
                     Invoke(island, "ShowTodayDashboard"); Pump(host);
                     foreach (var id in cardIds) Assert.Equal(Visibility.Collapsed, Body(root, id[10..]).Visibility);
                     Save(root, $"today-{mode}-collapsed");
@@ -160,11 +174,32 @@ public sealed class TodayDashboardCardTests
                 }
                 Assert.Equal(2, reportNavigation);
                 Click(root, "TodayCardNavigate-weekly-history"); Assert.Equal(3, reportNavigation);
-                Click(root, "TodayCardNavigate-day21"); Assert.Equal(1, day21Navigation);
+                Click(root, "TodayCardNavigate-smes"); Assert.Equal(new ItemNavigationTarget("", "smes"), selectedItem);
                 Click(root, "TodayCardNavigate-workbench"); Assert.Equal(1, workbenchNavigation);
                 Click(root, "TodayCardNavigate-suggestions"); Assert.Equal(1, recommendations);
                 Click(root, "TodayCardNavigate-overview-下一行动"); Assert.Equal(next.Id, selectedItem?.Id);
-                Click(root, "TodayCardNavigate-overview-逾期事项"); Assert.Equal(overdue.Id, selectedItem?.Id);
+                var overdueCount = Descendants<Button>(Card(root, "workbench")).Single(button =>
+                    AutomationProperties.GetAutomationId(button) == "TodayCardNavigate-count-逾期");
+                Assert.Equal("打开逾期事项，2项", AutomationProperties.GetName(overdueCount));
+                var overduePreview = Descendants<Button>(Card(root, "workbench")).Single(button =>
+                    AutomationProperties.GetAutomationId(button) == "TodayCardNavigate-overview-逾期事项");
+                Assert.Contains(Descendants<TextBlock>(overduePreview), text => text.Text.Contains(overdueSmes.Title));
+                var regularInDetails = false;
+                var futureInDetails = false;
+                Dispatcher.CurrentDispatcher.BeginInvoke(() =>
+                {
+                    var dialog = app.Windows.OfType<Window>().Single(w => w.Title == "逾期详情");
+                    var detailRows = Descendants<Button>(dialog).Where(b => b.Content is TextBlock).ToArray();
+                    regularInDetails = detailRows.Any(b => ((TextBlock)b.Content).Text.Contains("逾期资料"));
+                    futureInDetails = detailRows.Any(b => ((TextBlock)b.Content).Text.Contains(futureSmes.Title));
+                    var smesRow = detailRows.SingleOrDefault(b => ((TextBlock)b.Content).Text.StartsWith(overdueSmes.Title));
+                    if (smesRow is null) dialog.Close();
+                    else smesRow.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }, DispatcherPriority.Loaded);
+                overduePreview.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.True(regularInDetails);
+                Assert.False(futureInDetails);
+                Assert.Equal(new ItemNavigationTarget(overdueSmes.Id, "smes"), selectedItem);
                 Click(root, "TodayInboxToggle"); Pump(host);
                 Assert.True(Descendants<TextBox>(Card(root, "workbench")).All(box => box.IsVisible));
                 Invoke(island, "BuildTodayDashboard"); Pump(host);
@@ -195,7 +230,7 @@ public sealed class TodayDashboardCardTests
                 // Exercise the real island viewport and height updates, not only a detached preview.
                 var live = new LifeIslandWindow(data, reminders, new ChinaStatutoryHolidayCalendar(), new TodayDashboardService(data), focus,
                     reports, new IslandStateCoordinator(), attributes, preferences, theme, media, audio, telemetry, fps,
-                    assistant, network, new NamingSuggestionService(null!, null!), source);
+                    assistant, network, new NamingSuggestionService(null!, null!), store);
                 try
                 {
                     typeof(LifeIslandWindow).GetField("weatherEnabled", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(live, true);
@@ -242,10 +277,10 @@ public sealed class TodayDashboardCardTests
                     Pump(live);
                     Assert.Equal(expandedHeight, viewport.ExtentHeight, 1);
                     Assert.True(viewport.ActualHeight <= SystemParameters.WorkArea.Height);
-                    sourceStub.CardCount = 8;
-                    CompleteRequest(() => source.RefreshAsync());
-                    var liveSource = (Day21HabitPanel)live.FindName("Day21SourcePanel"); liveSource.Render(); Pump(live);
-                    var sourceScroll = (ScrollViewer)Body(liveRoot, "day21").Child;
+                    ImportSmes([overdueSmes, .. Enumerable.Range(1, 8).Select(index => futureSmes with { Id = $"smes-{index}" })]);
+                    typeof(LifeIslandWindow).GetField("nextSmesReminderRead", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(live, DateTimeOffset.MinValue);
+                    Invoke(live, "BuildTodayDashboard"); Pump(live);
+                    var sourceScroll = (ScrollViewer)Body(liveRoot, "smes").Child;
                     Assert.True(sourceScroll.ScrollableHeight > 0);
                     Assert.InRange(sourceScroll.ActualHeight, 0, 221);
                     Assert.True(viewport.ExtentHeight < 900, $"Large data should remain bounded: {viewport.ExtentHeight}");
@@ -257,7 +292,7 @@ public sealed class TodayDashboardCardTests
                     sourceScroll.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, -120) { RoutedEvent = Mouse.PreviewMouseWheelEvent }); Pump(live);
                     Assert.True(viewport.VerticalOffset > 0, "Scrolling past the card edge should continue down the page.");
                     viewport.Height = double.NaN; Invoke(live, "ResizeExpandedToContent"); Pump(live);
-                    Save(live, "window-many-habits");
+                    Save(live, "window-many-smes");
                 }
                 finally
                 {
@@ -334,21 +369,5 @@ public sealed class TodayDashboardCardTests
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
             Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new CloudTokens("synthetic-access", "synthetic-refresh", 900, Guid.Parse("38e6c435-23fd-4cc9-a0a7-abd927a54d21"))) });
-    }
-    sealed class SourceStub : HttpMessageHandler
-    {
-        public int CardCount { get; set; } = 1;
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
-        {
-            var day = DateTime.Today.ToString("yyyy-MM-dd");
-            var cards = Enumerable.Range(1, CardCount).Select(index =>
-            {
-                var id = $"00000000-0000-0000-0000-{index:D12}";
-                var entry = JsonSerializer.SerializeToElement(new { habitId = id, date = day, value = 2, note = "", recordedAt = DateTimeOffset.Now.ToUnixTimeMilliseconds(), remainderSeconds = 0, sessions = Array.Empty<object>() });
-                var data = JsonSerializer.SerializeToElement(new { plan = new { id, name = "戒烟", input = "COUNT", mode = "AT_LEAST", start = day, unit = "支", archivedOn = (string?)null }, entries = new Dictionary<string, JsonElement> { [day] = entry }, timer = (object?)null });
-                return new Day21HabitCard("21day", id, 1, day, index == 1 ? "戒烟" : $"习惯 {index}", "支", "COUNT", true, 10, entry, null, data, ["count", "set_total", "archive"]);
-            }).ToArray();
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new { sourceProject = "21day", cursor = 1, cards }) });
-        }
     }
 }

@@ -25,6 +25,65 @@
     <Style x:Key="SelectionBox" TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
       <Setter Property="Width" Value="24"/><Setter Property="Height" Value="24"/><Setter Property="Padding" Value="0"/>
     </Style>
+    <Style x:Key="SmesFilterLabel" TargetType="Label">
+      <Setter Property="Foreground" Value="{DynamicResource Brush.TextSecondary}"/>
+      <Setter Property="FontSize" Value="12"/><Setter Property="Padding" Value="1,0,0,3"/>
+    </Style>
+    <Style x:Key="SmesToolbarButton" TargetType="Button" BasedOn="{StaticResource Button.Secondary}">
+      <Setter Property="MinHeight" Value="28"/><Setter Property="Padding" Value="9,3"/>
+    </Style>
+    <Style x:Key="SmesCard" TargetType="Expander">
+      <Setter Property="Background" Value="{DynamicResource Brush.Card}"/>
+      <Setter Property="Foreground" Value="{DynamicResource Brush.TextPrimary}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource Brush.StrokeSoft}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Expander">
+            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="1" CornerRadius="{StaticResource Radius.Control}">
+              <StackPanel>
+                <ToggleButton x:Name="HeaderSite" Content="{TemplateBinding Header}" Foreground="{TemplateBinding Foreground}"
+                              Padding="8,5" FocusVisualStyle="{x:Null}"
+                              IsChecked="{Binding IsExpanded, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                  <ToggleButton.Template>
+                    <ControlTemplate TargetType="ToggleButton">
+                      <Border x:Name="HeaderSurface" Background="Transparent" BorderBrush="Transparent"
+                              BorderThickness="1" CornerRadius="{StaticResource Radius.Control}" Padding="{TemplateBinding Padding}">
+                        <DockPanel>
+                          <Path x:Name="Chevron" Data="M 1,3 L 5,7 L 9,3" Stroke="{DynamicResource Brush.TextSecondary}"
+                                StrokeThickness="1.5" VerticalAlignment="Center" Margin="2,0,8,0"/>
+                          <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                        </DockPanel>
+                      </Border>
+                      <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                          <Setter TargetName="HeaderSurface" Property="Background" Value="{DynamicResource Brush.Surface}"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                          <Setter TargetName="HeaderSurface" Property="BorderBrush" Value="{DynamicResource Brush.Accent}"/>
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                          <Setter TargetName="Chevron" Property="Data" Value="M 1,7 L 5,3 L 9,7"/>
+                        </Trigger>
+                      </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                  </ToggleButton.Template>
+                </ToggleButton>
+                <Border x:Name="DetailsSurface" Margin="9,0,9,8" Padding="0,8,0,0" BorderThickness="0,1,0,0"
+                        BorderBrush="{DynamicResource Brush.StrokeSoft}" Visibility="Collapsed">
+                  <ContentPresenter/>
+                </Border>
+              </StackPanel>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsExpanded" Value="True">
+                <Setter TargetName="DetailsSurface" Property="Visibility" Value="Visible"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
   </Window.Resources>
   <Grid>
     <Border Background="{DynamicResource Brush.Window}" BorderBrush="{DynamicResource Brush.Stroke}" BorderThickness="1" CornerRadius="{StaticResource Radius.Window}" Style="{StaticResource Border.SmoothDecoration}"/>
@@ -32,15 +91,15 @@
     <Grid>
       <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="*"/></Grid.RowDefinitions>
       <Grid Grid.Row="0" Margin="18,0,10,0" MouseLeftButtonDown="TitleBar_MouseDown"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock Text="事项工作台" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="14"/><Button Grid.Column="1" Content="×" Click="Close_Click" Style="{StaticResource DialogTitleButton}" ToolTip="关闭"/></Grid>
-      <Grid Grid.Row="1" Margin="24,0,24,22"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <Grid x:Name="ManagementBody" Grid.Row="1" Margin="24,0,24,22"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <Grid>
           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-          <StackPanel Grid.ColumnSpan="2">
+          <StackPanel x:Name="ManagementIntro" Grid.ColumnSpan="2">
             <TextBlock Text="事项工作台" Style="{StaticResource Text.PageTitle}"/>
             <TextBlock Text="按当前时间和精力筛选可执行事项，或管理全部事项。" Style="{StaticResource Text.Secondary}" Margin="0,4,0,0"/>
             </StackPanel>
-          <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,16,0,0"><Button x:Name="NowTab" Content="现在可做" Click="NowTab_Click" Style="{StaticResource Button.Secondary}" Padding="12,5" Margin="0,0,8,0"/><Button x:Name="ActiveTab" Content="全部事项" Click="ActiveTab_Click" Style="{StaticResource Button.Secondary}" Padding="12,5" Margin="0,0,8,0"/><Button x:Name="ArchiveTab" Content="归档" Click="ArchiveTab_Click" Style="{StaticResource Button.Secondary}" Padding="12,5"/></StackPanel>
+          <StackPanel x:Name="ManagementTabs" Grid.Row="1" Orientation="Horizontal" Margin="0,16,0,0"><Button x:Name="NowTab" Content="现在可做" Click="NowTab_Click" Style="{StaticResource Button.Secondary}" Padding="12,5" Margin="0,0,8,0"/><Button x:Name="ActiveTab" Content="全部事项" Click="ActiveTab_Click" Style="{StaticResource Button.Secondary}" Padding="12,5" Margin="0,0,8,0"/><Button x:Name="ArchiveTab" Content="归档" Click="ArchiveTab_Click" Style="{StaticResource Button.Secondary}" Padding="12,5"/></StackPanel>
           <WrapPanel x:Name="LocalActions" Grid.Row="2" Grid.ColumnSpan="2" Margin="0,12,0,0">
             <Button Content="下载模板" Click="DownloadTemplate_Click" Style="{StaticResource Button.Secondary}" ToolTip="保存 Markdown 导入模板" Margin="0,0,8,0"/>
             <Button Content="导入" Click="ImportMarkdown_Click" Style="{StaticResource Button.Secondary}" ToolTip="从 Markdown 导入事项" Margin="0,0,8,0"/>
@@ -56,7 +115,69 @@
         </Border>
         <ScrollViewer x:Name="ItemsScroller" Grid.Row="2" Margin="0,16,0,14" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel x:Name="Items"/></ScrollViewer>
         <ScrollViewer x:Name="Day21Scroller" Grid.Row="2" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,16,0,14"><views:Day21HabitPanel x:Name="Day21Sources"/></ScrollViewer>
-        <TextBlock x:Name="Result" Grid.Row="3" MinHeight="20" Foreground="{DynamicResource Brush.Success}" TextWrapping="Wrap"/>
+        <Grid x:Name="SmesPane" Grid.Row="2" Visibility="Collapsed" Margin="0,10,0,0">
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+          <StackPanel>
+            <Grid Margin="0,0,0,7">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel Orientation="Horizontal">
+                <Button x:Name="SmesPendingTab" Content="待处理" Click="SmesPending_Click" Style="{StaticResource SmesToolbarButton}" Margin="0,0,5,0"/>
+                <Button x:Name="SmesHistoryTab" Content="更新记录" Click="SmesHistory_Click" Style="{StaticResource SmesToolbarButton}"/>
+              </StackPanel>
+              <TextBlock x:Name="SmesMatchCount" Grid.Column="1" VerticalAlignment="Center" Margin="10,0,7,0"
+                         Style="{StaticResource Text.Secondary}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+              <StackPanel Grid.Column="2" Orientation="Horizontal">
+                <TextBlock x:Name="SmesSyncTime" VerticalAlignment="Center" Style="{StaticResource Text.Secondary}" FontSize="12" Margin="0,0,8,0"/>
+                <Button Content="同步石墨" Click="SmesSync_Click" Style="{StaticResource SmesToolbarButton}"/>
+              </StackPanel>
+            </Grid>
+            <Border Background="{DynamicResource Brush.Card}" BorderBrush="{DynamicResource Brush.StrokeSoft}"
+                    BorderThickness="1" CornerRadius="{StaticResource Radius.Control}" Padding="8,5,8,6" Margin="0,0,0,8">
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="1.1*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="1.3*"/>
+                  <ColumnDefinition Width="1.1*"/><ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+              <StackPanel Margin="0,0,8,0">
+                <Label Content="单号" Target="{Binding ElementName=SmesTicketQuery}" Style="{StaticResource SmesFilterLabel}"/>
+                <TextBox x:Name="SmesTicketQuery" MinHeight="28" Style="{StaticResource EditableInput}" TextChanged="SmesFilters_Changed"/>
+              </StackPanel>
+              <StackPanel Grid.Column="1" Margin="0,0,8,0">
+                <Label Content="客户" Target="{Binding ElementName=SmesCustomerQuery}" Style="{StaticResource SmesFilterLabel}"/>
+                <TextBox x:Name="SmesCustomerQuery" MinHeight="28" Style="{StaticResource EditableInput}" TextChanged="SmesFilters_Changed"/>
+              </StackPanel>
+              <StackPanel Grid.Column="2" Margin="0,0,8,0">
+                <Label Content="程序名称" Target="{Binding ElementName=SmesTitleQuery}" Style="{StaticResource SmesFilterLabel}"/>
+                <TextBox x:Name="SmesTitleQuery" MinHeight="28" Style="{StaticResource EditableInput}" TextChanged="SmesFilters_Changed"/>
+              </StackPanel>
+              <StackPanel Grid.Column="3" Margin="0,0,8,0">
+                <Label Content="更新状态" Target="{Binding ElementName=SmesStateFilter}" Style="{StaticResource SmesFilterLabel}"/>
+                <ComboBox x:Name="SmesStateFilter" MinHeight="28" SelectionChanged="SmesFilters_Changed"/>
+              </StackPanel>
+              <Button Grid.Column="4" Content="重置" Click="SmesClearFilters_Click" Style="{StaticResource SmesToolbarButton}" VerticalAlignment="Bottom"/>
+              </Grid>
+            </Border>
+            <TextBlock x:Name="SmesSyncStatus" Style="{StaticResource Text.Secondary}" TextWrapping="Wrap" Margin="0,0,0,6" Visibility="Collapsed"/>
+          </StackPanel>
+          <ScrollViewer x:Name="SmesScroller" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel x:Name="SmesItems"/>
+          </ScrollViewer>
+        </Grid>
+        <TextBlock x:Name="Result" Grid.Row="3" MinHeight="20" Foreground="{DynamicResource Brush.Success}" TextWrapping="Wrap">
+          <TextBlock.Style>
+            <Style TargetType="TextBlock">
+              <Style.Triggers>
+                <MultiDataTrigger>
+                  <MultiDataTrigger.Conditions>
+                    <Condition Binding="{Binding Visibility, ElementName=SmesPane}" Value="Visible"/>
+                    <Condition Binding="{Binding Text, RelativeSource={RelativeSource Self}}" Value=""/>
+                  </MultiDataTrigger.Conditions>
+                  <Setter Property="Visibility" Value="Collapsed"/>
+                </MultiDataTrigger>
+              </Style.Triggers>
+            </Style>
+          </TextBlock.Style>
+        </TextBlock>
       </Grid>
     </Grid>
   </Border>

@@ -19,6 +19,7 @@ using ChronoIsle.App.Services.Productivity;
 using ChronoIsle.App.Services.Reporting;
 using ChronoIsle.App.Services;
 using ChronoIsle.App.Services.Media;
+using ChronoIsle.App.Services.Sync;
 using ChronoIsle.App.ViewModels;
 
 namespace ChronoIsle.App.Views;
@@ -37,6 +38,10 @@ public partial class LifeIslandWindow : Window
 
     readonly TaskAttributesService taskAttributes;
     readonly LifeDataService data;
+    readonly SmesWorkItemStore? smesStore;
+    IReadOnlyList<SmesWorkItem> smesReminders = [];
+    Guid? smesReminderOwner;
+    DateTimeOffset nextSmesReminderRead;
     readonly ReminderService reminders;
     readonly ChinaStatutoryHolidayCalendar holidays;
     readonly TodayDashboardService todayDashboard;
@@ -194,7 +199,6 @@ public partial class LifeIslandWindow : Window
     public event EventHandler? SettingsRequested;
     public event EventHandler? ManageRequested;
     public event EventHandler? ReportsRequested;
-    public event EventHandler? Day21Requested;
     public event EventHandler? RecommendationsRequested;
     public event EventHandler<ItemNavigationTarget>? ItemDetailsRequested;
     public event EventHandler<string>? ChatRequested;
@@ -205,14 +209,13 @@ public partial class LifeIslandWindow : Window
         TodayDashboardService todayDashboard, FocusService focus, ReportService reports, IIslandStateCoordinator islandState,
         TaskAttributesService taskAttributes, LifePreferencesService preferences, ThemeService theme,
         MediaSessionService media, AudioSpectrumService audioSpectrum, SystemTelemetryService telemetry, ForegroundFpsService foregroundFps,
-        LifeViewModel assistant, NetworkSpeedTestService networkSpeedTest, NamingSuggestionService naming, ChronoIsle.App.Services.Sync.Day21HabitClient? day21 = null)
+        LifeViewModel assistant, NetworkSpeedTestService networkSpeedTest, NamingSuggestionService naming, SmesWorkItemStore? smes = null)
     {
         InitializeComponent();
         this.naming = naming;
-        if (day21 is not null) Day21SourcePanel.Initialize(day21);
-        Day21SourcePanel.SizeChanged += (_, _) => { if (Day21SourcePanel.IsVisible) ResizeExpandedToContent(); };
         FormatRows.ItemsSource = formatRows;
         this.data = data;
+        smesStore = smes;
         this.reminders = reminders;
         this.holidays = holidays;
         this.todayDashboard = todayDashboard;
@@ -769,6 +772,8 @@ public partial class LifeIslandWindow : Window
     void RefreshCore(bool refreshToday)
     {
         if (isClosed) return;
+        var now = DateTimeOffset.Now;
+        RefreshSmesReminders(now);
         var currentPreferences = preferences.Load();
         collapsedPreferences = currentPreferences;
         ApplyCollapsedPreferences(currentPreferences);
@@ -788,9 +793,8 @@ public partial class LifeIslandWindow : Window
 
         if (!TryRenderFocusSummary())
         {
-            var indicator = data.GetIslandIndicatorState(DateTime.Now);
+            var indicator = WithSmesIndicator(data.GetIslandIndicatorState(now.LocalDateTime), smesReminders, now);
             StatusLight.Fill = IndicatorBrush(indicator);
-            var now = DateTimeOffset.UtcNow;
             var transient = islandState.Current;
             if (transient?.ExpiresAt is not null && transient.ExpiresAt <= now)
             {
@@ -907,9 +911,12 @@ public partial class LifeIslandWindow : Window
     void UpdateIdleSummary(LifePreferences currentPreferences)
     {
         SetIdleSummaryWidgetVisibility(currentPreferences);
-        Summary.Text = data.NextAgenda() is { } next
-            ? $"下一项 · {next.StartsAt:HH:mm} {next.Title}"
-            : "今天暂无安排";
+        var now = DateTimeOffset.Now;
+        var next = data.NextAgenda();
+        var smes = OrderSmesReminders(smesReminders, now).FirstOrDefault();
+        Summary.Text = smes is not null && (next is null || smes.ReminderDeadline?.LocalDateTime <= next.StartsAt)
+            ? $"{SmesWorkItem.Category} · {SmesReminderStatus(smes.GetReminderIndicator(now))} · {smes.Source.Title}"
+            : next is not null ? $"下一项 · {next.StartsAt:HH:mm} {next.Title}" : "今天暂无安排";
         NetworkSpeedSummary.Text =
             $"↑ {FormatRate(telemetry.Current.UploadBytesPerSecond)}  ↓ {FormatRate(telemetry.Current.DownloadBytesPerSecond)}";
         CpuUsageSummary.Text = $"CPU {telemetry.Current.CpuPercent:0}%";
@@ -922,6 +929,39 @@ public partial class LifeIslandWindow : Window
             TextBlock.ForegroundProperty,
             TelemetrySummaryBrushKey(telemetry.Current.MemoryPercent));
     }
+
+    void RefreshSmesReminders(DateTimeOffset now)
+    {
+        if (smesStore?.ReminderOwner is not { } owner)
+        {
+            smesReminderOwner = null;
+            smesReminders = [];
+            return;
+        }
+        if (smesReminderOwner == owner && now < nextSmesReminderRead) return;
+        smesReminderOwner = owner;
+        nextSmesReminderRead = now.AddSeconds(5);
+        try { smesReminders = smesStore.ReadPendingReminders(); }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException
+            or System.Text.Json.JsonException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            smesReminders = [];
+        }
+    }
+
+    static IslandIndicatorState WithSmesIndicator(IslandIndicatorState indicator, IEnumerable<SmesWorkItem> items, DateTimeOffset now) =>
+        items.Select(item => item.GetReminderIndicator(now)).Append(indicator).Max();
+
+    static IOrderedEnumerable<SmesWorkItem> OrderSmesReminders(IEnumerable<SmesWorkItem> items, DateTimeOffset now) =>
+        items.OrderByDescending(item => item.GetReminderIndicator(now))
+            .ThenBy(item => item.ReminderDeadline ?? DateTimeOffset.MaxValue);
+
+    static string SmesReminderStatus(IslandIndicatorState indicator) => indicator switch
+    {
+        IslandIndicatorState.OverdueTodo => "已逾期",
+        IslandIndicatorState.DueSoonTodo => "即将到期",
+        _ => "待报工"
+    };
 
     void UpdateForegroundFpsSummary(ForegroundFpsSnapshot snapshot)
     {
@@ -1165,17 +1205,10 @@ public partial class LifeIslandWindow : Window
     void InitializeTodayDashboard()
     {
         todayDashboardContent = new StackPanel();
-        var panel = new StackPanel();
-        panel.Children.Add(todayDashboardContent);
-        ExpandedContent.Children.Remove(Day21SourcePanel);
-        Day21SourcePanel.Visibility = Visibility.Visible;
-        Day21SourcePanel.UseDashboardLayout();
-        panel.Children.Add(DashboardCard("day21", "21day 打卡", DashboardScroller(Day21SourcePanel),
-            () => Day21Requested?.Invoke(this, EventArgs.Empty)));
         todayPanel = new Border
         {
             Margin = new Thickness(16, 0, 16, 0),
-            Child = panel
+            Child = todayDashboardContent
         };
         RenderOptions.SetClearTypeHint(todayPanel, ClearTypeHint.Enabled);
         ExpandedContent.Children.Insert(3, todayPanel);
@@ -1187,7 +1220,14 @@ public partial class LifeIslandWindow : Window
     void BuildTodayDashboard()
     {
         if (todayDashboardContent is null) return;
-        var snapshot = todayDashboard.GetSnapshot(DateTimeOffset.Now);
+        var now = DateTimeOffset.Now;
+        RefreshSmesReminders(now);
+        var snapshot = todayDashboard.GetSnapshot(now);
+        var overdue = snapshot.Overdue.Concat(smesReminders
+                .Where(item => item.GetReminderIndicator(now) == IslandIndicatorState.OverdueTodo)
+                .Select(item => new TodayDashboardItem(item.Source.Id, LifeItemKind.Todo, item.Source.Title, 0,
+                    item.ReminderDeadline?.ToUniversalTime(), LifePriority.Normal, IsReadOnly: true, SourceKind: SmesWorkItem.NavigationKind)))
+            .OrderBy(item => item.ScheduledAtUtc).ThenByDescending(item => item.Priority).ToArray();
         todayDashboardContent.Children.Clear();
         var introduction = new DockPanel { Margin = new Thickness(4, 2, 4, 10) };
         var date = SetThemeResource(new TextBlock { Text = DateTime.Today.ToString("M月d日 · dddd"), FontSize = 12,
@@ -1198,15 +1238,18 @@ public partial class LifeIslandWindow : Window
         var summary = new StackPanel();
         var counts = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3, Margin = new Thickness(0, 0, 0, 4) };
         counts.Children.Add(DashboardCount("今日", snapshot.Today, snapshot.GeneratedAtUtc));
-        counts.Children.Add(DashboardCount("逾期", snapshot.Overdue, snapshot.GeneratedAtUtc));
+        counts.Children.Add(DashboardCount("逾期", overdue, snapshot.GeneratedAtUtc));
         counts.Children.Add(DashboardCount("待整理", snapshot.Inbox, snapshot.GeneratedAtUtc));
         summary.Children.Add(counts);
         summary.Children.Add(SetThemeResource(new Border { Height = 1, Margin = new Thickness(0, 0, 0, 4) }, Border.BackgroundProperty, "Brush.StrokeSoft"));
         var nextItems = snapshot.NextAction is { } nextAction ? new[] { nextAction } : Array.Empty<TodayDashboardItem>();
         summary.Children.Add(DashboardOverviewRow("下一行动", nextItems, "暂无已安排事项", "Brush.Accent"));
-        if (snapshot.Overdue.Count > 0) summary.Children.Add(DashboardOverviewRow("逾期事项", snapshot.Overdue, "没有逾期事项", "Brush.Danger"));
+        if (overdue.Length > 0) summary.Children.Add(DashboardOverviewRow("逾期事项", overdue, "没有逾期事项", "Brush.Danger"));
         todayDashboardContent.Children.Add(DashboardCard("workbench", "事项工作台", DashboardScroller(summary),
             () => ManageRequested?.Invoke(this, EventArgs.Empty)));
+        if (smesReminders.Count > 0)
+            todayDashboardContent.Children.Add(DashboardCard(SmesWorkItem.NavigationKind, SmesWorkItem.Category,
+                DashboardScroller(BuildTodaySmesRows(now)), () => OpenItemDetails(new("", SmesWorkItem.NavigationKind))));
         var runningFocus = focus.RestoreActive();
         if (runningFocus is not null)
         {
@@ -1316,6 +1359,33 @@ public partial class LifeIslandWindow : Window
         }
         AddDashboardSection(summary, quickActions, snapshot.Inbox);
         if (todayPanel?.Visibility == Visibility.Visible) ResizeExpandedToContent();
+    }
+
+    StackPanel BuildTodaySmesRows(DateTimeOffset now)
+    {
+        var rows = new StackPanel();
+        foreach (var item in OrderSmesReminders(smesReminders, now))
+        {
+            var (agenda, indicator, caption) = SmesReminderRow(item, now);
+            var line = new DockPanel();
+            var dot = new Ellipse { Width = 7, Height = 7, Fill = IndicatorBrush(indicator),
+                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+            DockPanel.SetDock(dot, Dock.Left);
+            line.Children.Add(dot);
+            var text = new StackPanel();
+            text.Children.Add(SetThemeResource(new TextBlock { Text = agenda.Title, TextTrimming = TextTrimming.CharacterEllipsis },
+                TextBlock.ForegroundProperty, "Brush.TextPrimary"));
+            text.Children.Add(SetThemeResource(new TextBlock { Text = caption, FontSize = 11 },
+                TextBlock.ForegroundProperty, "Brush.TextSecondary"));
+            line.Children.Add(text);
+            var row = new Button { Style = (Style)FindResource("TodayCardButton"),
+                HorizontalContentAlignment = System.Windows.HorizontalAlignment.Stretch, Content = line, ToolTip = agenda.Title };
+            var target = ItemNavigationTarget.From(agenda);
+            AutomationProperties.SetName(row, $"{agenda.Title}，{caption}");
+            row.Click += (_, _) => { Touch(); OpenItemDetails(target); };
+            rows.Children.Add(row);
+        }
+        return rows;
     }
 
     void SubmitQuickNaturalLanguage(TextBox input)
@@ -1791,7 +1861,7 @@ public partial class LifeIslandWindow : Window
                 itemButton.Click += (_, _) =>
                 {
                     dialog.Close();
-                    OpenItemDetails(ItemNavigationTarget.From(item.Id, item.Kind));
+                    OpenItemDetails(item.NavigationTarget);
                 };
                 rows.Children.Add(itemButton);
             }
@@ -1805,7 +1875,7 @@ public partial class LifeIslandWindow : Window
 
     static string DashboardDetailEmptyText(string label) => label switch
     {
-        "逾期" => "逾期只统计超过截止时间及宽限期仍未完成的普通待办；提醒和长期事项不计入。",
+        "逾期" => "包含超过宽限期仍未完成的普通待办，以及超过截止日期仍未报工的 sMES 单。",
         "待整理" => "待整理仅包含尚未安排时间的普通待办。",
         _ => "点击任一事项可进入详情。"
     };
@@ -1819,6 +1889,9 @@ public partial class LifeIslandWindow : Window
 
     static string DashboardDetailText(string label, TodayDashboardItem item, DateTimeOffset nowUtc)
     {
+        if (item.SourceKind == SmesWorkItem.NavigationKind && item.ScheduledAtUtc is { } deadline)
+            return $"{item.Title}\n{SmesWorkItem.Category} · {deadline.ToOffset(SmesWorkItem.BusinessOffset):yyyy-MM-dd} 截止 · 已逾期 {DashboardElapsed(nowUtc - deadline)}";
+
         var schedule = item.ScheduledAtUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "未安排时间";
         if (label != "逾期" || item.ScheduledAtUtc is null)
             return $"{item.Title}\n{DashboardKind(item.Kind)} · {schedule} · {TaskDisplayLabels.Priority(item.Priority)}";
@@ -1843,10 +1916,11 @@ public partial class LifeIslandWindow : Window
     Button DashboardOverviewRow(string title, IReadOnlyList<TodayDashboardItem> items, string emptyText, string accent)
     {
         var content = new Grid();
+        var includesSmes = items.Any(item => item.SourceKind == SmesWorkItem.NavigationKind);
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(82) });
         content.ColumnDefinitions.Add(new ColumnDefinition());
         content.Children.Add(SetThemeResource(new TextBlock { Text = title, FontSize = 12, VerticalAlignment = VerticalAlignment.Center }, TextBlock.ForegroundProperty, items.Count > 0 ? accent : "Brush.TextTertiary"));
-        var details = SetThemeResource(new TextBlock { Text = items.Count == 0 ? emptyText : string.Join("\n", items.Take(2).Select(item => $"{DashboardTime(item)}  {item.Title}")),
+        var details = SetThemeResource(new TextBlock { Text = items.Count == 0 ? emptyText : string.Join("\n", items.Take(includesSmes ? 3 : 2).Select(item => $"{DashboardTime(item)}  {item.Title}")),
             TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 13, VerticalAlignment = VerticalAlignment.Center }, TextBlock.ForegroundProperty, items.Count > 0 ? "Brush.TextPrimary" : "Brush.TextTertiary");
         Grid.SetColumn(details, 1); content.Children.Add(details);
         var button = new Button { Content = content, Style = (Style)FindResource("TodayCardButton"), HorizontalContentAlignment = System.Windows.HorizontalAlignment.Stretch };
@@ -1855,7 +1929,8 @@ public partial class LifeIslandWindow : Window
         button.Click += (_, _) =>
         {
             Touch();
-            if (items.Count > 0) OpenItemDetails(ItemNavigationTarget.From(items[0].Id, items[0].Kind));
+            if (includesSmes) ShowDashboardDetails("逾期", items, DateTimeOffset.UtcNow);
+            else if (items.Count > 0) OpenItemDetails(items[0].NavigationTarget);
             else ManageRequested?.Invoke(this, EventArgs.Empty);
         };
         return button;
@@ -1919,7 +1994,9 @@ public partial class LifeIslandWindow : Window
 
     void OpenItemDetails(ItemNavigationTarget target) => ItemDetailsRequested?.Invoke(this, target);
 
-    static string DashboardTime(TodayDashboardItem item) => item.ScheduledAtUtc?.ToLocalTime().ToString("HH:mm") ?? "待安排";
+    static string DashboardTime(TodayDashboardItem item) => item.SourceKind == SmesWorkItem.NavigationKind
+        ? SmesWorkItem.Category
+        : item.ScheduledAtUtc?.ToLocalTime().ToString("HH:mm") ?? "待安排";
 
     ScrollViewer DashboardScroller(UIElement content)
     {
@@ -3193,6 +3270,7 @@ public partial class LifeIslandWindow : Window
 
     void BuildCalendar()
     {
+        var now = DateTimeOffset.Now;
         MonthTitle.Text = displayedMonth.ToString("yyyy 年 M 月");
         CalendarGrid.Children.Clear();
         var first = displayedMonth;
@@ -3201,7 +3279,8 @@ public partial class LifeIslandWindow : Window
         for (var index = 0; index < 42; index++, cursor = cursor.AddDays(1))
         {
             var day = cursor;
-            var indicator = data.GetCalendarIndicatorState(day, DateTime.Now);
+            var indicator = WithSmesIndicator(data.GetCalendarIndicatorState(day, now.LocalDateTime),
+                SmesRemindersFor(day, now), now);
             var inMonth = day.Month == displayedMonth.Month;
             var officialDay = holidays.Get(day);
             var selected = day.Date == selectedDate.Date;
@@ -3254,8 +3333,11 @@ public partial class LifeIslandWindow : Window
             SelectedDateTitle.Text += " \u00B7 \u8C03\u4F11\u4E0A\u73ED";
         UpdateQuickAddDate();
         DayAgendaList.Children.Clear();
-        var items = data.AgendaFor(selectedDate);
-        if (items.Count == 0)
+        var now = DateTimeOffset.Now;
+        var items = data.AgendaFor(selectedDate).Select(item => (Item: item, Indicator: data.GetAgendaItemIndicatorState(item, now.LocalDateTime), Caption: (string?)null))
+            .Concat(OrderSmesReminders(SmesRemindersFor(selectedDate, now), now).Select(item => SmesReminderRow(item, now)))
+            .ToArray();
+        if (items.Length == 0)
         {
             DayAgendaList.Children.Add(SetThemeResource(
                 new TextBlock { Text = "这一天还没有安排", FontSize = 12 },
@@ -3264,7 +3346,7 @@ public partial class LifeIslandWindow : Window
             return;
         }
 
-        foreach (var item in items)
+        foreach (var (item, indicator, caption) in items)
         {
             var row = new Border { CornerRadius = new CornerRadius(7), Padding = new Thickness(8), Margin = new Thickness(0, 0, 0, 5), Cursor = System.Windows.Input.Cursors.Hand };
             SetThemeResource(row, Border.BackgroundProperty, "Brush.Surface");
@@ -3283,8 +3365,7 @@ public partial class LifeIslandWindow : Window
                 panel.Children.Add(complete);
             }
             var copy = new StackPanel { Margin = new Thickness(item.Kind == "todo" ? 8 : 0, 0, 0, 0) };
-            var indicator = data.GetAgendaItemIndicatorState(item, DateTime.Now);
-            var time = item.Kind == "event" && item.EndsAt is not null ? $"{item.StartsAt:HH:mm}–{item.EndsAt:HH:mm}" : item.StartsAt.TimeOfDay == TimeSpan.Zero ? "待办" : item.StartsAt.ToString("HH:mm");
+            var time = caption ?? (item.Kind == "event" && item.EndsAt is not null ? $"{item.StartsAt:HH:mm}–{item.EndsAt:HH:mm}" : item.StartsAt.TimeOfDay == TimeSpan.Zero ? "待办" : item.StartsAt.ToString("HH:mm"));
             var timeRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
             timeRow.Children.Add(new System.Windows.Shapes.Ellipse { Width = 7, Height = 7, Fill = IndicatorBrush(indicator), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 5, 0) });
             timeRow.Children.Add(new TextBlock { Text = time, Foreground = (System.Windows.Media.Brush)FindResource("Brush.Success"), FontSize = 12 });
@@ -3294,6 +3375,12 @@ public partial class LifeIslandWindow : Window
                 TextBlock.ForegroundProperty,
                 item.IsCompleted ? "Brush.TextTertiary" : "Brush.TextPrimary"));
             panel.Children.Add(copy);
+            if (item.Kind == SmesWorkItem.NavigationKind)
+            {
+                row.Child = panel;
+                DayAgendaList.Children.Add(row);
+                continue;
+            }
             var remove = new Button { Margin = new Thickness(10, 0, 0, 0), Style = (Style)FindResource("IslandDeleteButton"), Tag = item };
             var deleteIcon = new System.Windows.Shapes.Path { Data = Geometry.Parse("M 2 2 L 10 10 M 10 2 L 2 10"), StrokeThickness = 1.5, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
             deleteIcon.SetBinding(System.Windows.Shapes.Shape.StrokeProperty, new System.Windows.Data.Binding(nameof(Button.Foreground)) { Source = remove });
@@ -3304,6 +3391,21 @@ public partial class LifeIslandWindow : Window
             row.Child = panel;
             DayAgendaList.Children.Add(row);
         }
+    }
+
+    IEnumerable<SmesWorkItem> SmesRemindersFor(DateTime day, DateTimeOffset now) =>
+        day.Date == now.LocalDateTime.Date
+            ? smesReminders
+            : smesReminders.Where(item => item.Source.DueDate == DateOnly.FromDateTime(day));
+
+    static (AgendaItem Item, IslandIndicatorState Indicator, string? Caption) SmesReminderRow(SmesWorkItem item, DateTimeOffset now)
+    {
+        var indicator = item.GetReminderIndicator(now);
+        var date = item.Source.DueDate;
+        var caption = $"{SmesWorkItem.Category} · {SmesReminderStatus(indicator)}";
+        if (date is { } due) caption += $" · {due:M/d} 截止";
+        return (new AgendaItem(item.Source.Id, SmesWorkItem.NavigationKind, item.Source.Title, null,
+            date?.ToDateTime(TimeOnly.MinValue) ?? now.LocalDateTime.Date, null, null, false), indicator, caption);
     }
 
     void PrepareTaskbarDragConstraints()
