@@ -38,6 +38,9 @@ public partial class LifeManagementWindow : Window
     public LifeManagementWindow(LifeDataService data, ReminderService reminders, FocusService focus, TaskAttributesService taskAttributes, MarkdownItemTransferService markdownTransfer, Day21HabitClient? day21 = null, SmesWorkItemStore? smes = null)
     {
         InitializeComponent();
+        _ = new WheelScroll(ItemsScroller);
+        _ = new WheelScroll(Day21Scroller);
+        _ = new WheelScroll(SmesScroller);
         this.data = data;
         this.reminders = reminders;
         this.focus = focus;

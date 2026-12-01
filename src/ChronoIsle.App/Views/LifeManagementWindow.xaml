@@ -6,9 +6,9 @@
         xmlns:sync="clr-namespace:ChronoIsle.App.Services.Sync"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="事项工作台" Width="920" Height="700" MinWidth="680" MinHeight="500"
-        Background="Transparent" Foreground="{DynamicResource Brush.TextPrimary}"
+        Background="{DynamicResource Brush.Window}" Foreground="{DynamicResource Brush.TextPrimary}"
         FontFamily="{StaticResource Font.UI}" WindowStartupLocation="CenterScreen"
-        WindowStyle="None" AllowsTransparency="True" ResizeMode="CanResize" Topmost="False">
+        WindowStyle="None" AllowsTransparency="False" ResizeMode="CanResize" Topmost="False">
   <WindowChrome.WindowChrome><shell:WindowChrome CaptionHeight="0" GlassFrameThickness="0" ResizeBorderThickness="8" CornerRadius="16" UseAeroCaptionButtons="False"/></WindowChrome.WindowChrome>
   <Window.Resources>
     <DataTemplate x:Key="SmesChecklistStatus">

@@ -4,9 +4,9 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="时屿设置" Width="780" Height="760" MinWidth="560" MinHeight="520"
-        Background="Transparent" Foreground="{DynamicResource Brush.TextPrimary}"
+        Background="{DynamicResource Brush.Window}" Foreground="{DynamicResource Brush.TextPrimary}"
         FontFamily="{StaticResource Font.UI}" WindowStartupLocation="CenterScreen"
-        WindowStyle="None" AllowsTransparency="True" ResizeMode="CanResize"
+        WindowStyle="None" AllowsTransparency="False" ResizeMode="CanResize"
         Closing="LifeSettingsWindow_Closing">
   <WindowChrome.WindowChrome><shell:WindowChrome CaptionHeight="0" GlassFrameThickness="0" ResizeBorderThickness="8" CornerRadius="16" UseAeroCaptionButtons="False"/></WindowChrome.WindowChrome>
   <Window.Resources>
@@ -82,7 +82,7 @@
           <Button Content="外观与灵动岛" Tag="AppearanceSection" Click="Section_Click" Style="{StaticResource Button.Ghost}" Margin="0,0,6,4"/>
           <Button Content="数据与隐私" Tag="DataSection" Click="Section_Click" Style="{StaticResource Button.Ghost}" Margin="0,0,0,4"/>
         </WrapPanel>
-        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,0,0,14" Padding="0,0,10,0">
+        <ScrollViewer x:Name="SettingsScroll" Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,0,0,14" Padding="0,0,10,0">
           <StackPanel>
             <TextBlock Text="设置" Style="{StaticResource Text.PageTitle}"/>
             <TextBlock Text="管理助手、提醒和外观；保存设置后可在账号中心同步。" Style="{StaticResource Text.Secondary}" TextWrapping="Wrap" Margin="0,6,0,20"/>

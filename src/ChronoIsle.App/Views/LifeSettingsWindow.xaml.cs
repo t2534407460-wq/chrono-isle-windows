@@ -38,6 +38,7 @@ public partial class LifeSettingsWindow : Window
         ThemeService theme, CloudAccountClient accountClient, CloudSyncService cloudSync, SystemToastInboxService? toastInbox = null)
     {
         InitializeComponent();
+        _ = new WheelScroll(SettingsScroll);
         this.settings = settings;
         this.preferences = preferences;
         this.reminders = reminders;

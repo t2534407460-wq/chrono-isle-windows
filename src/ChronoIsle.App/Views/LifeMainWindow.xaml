@@ -5,9 +5,9 @@
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         xmlns:views="clr-namespace:ChronoIsle.App.Views"
         Title="时屿 ChronoIsle" Width="1120" Height="760" MinWidth="840" MinHeight="560"
-        Background="Transparent" Foreground="{DynamicResource Brush.TextPrimary}"
+        Background="{DynamicResource Brush.Window}" Foreground="{DynamicResource Brush.TextPrimary}"
         FontFamily="{StaticResource Font.UI}" WindowStartupLocation="CenterScreen"
-        WindowStyle="None" AllowsTransparency="True" ResizeMode="CanResize" AutomationProperties.AutomationId="LifeMainWindow">
+        WindowStyle="None" AllowsTransparency="False" ResizeMode="CanResize" AutomationProperties.AutomationId="LifeMainWindow">
   <WindowChrome.WindowChrome><shell:WindowChrome CaptionHeight="0" GlassFrameThickness="0" ResizeBorderThickness="8" CornerRadius="16" UseAeroCaptionButtons="False"/></WindowChrome.WindowChrome>
   <Window.Resources>
     <BooleanToVisibilityConverter x:Key="Visible"/>
@@ -57,7 +57,7 @@
               <Button Content="Markdown 查看器" Click="Markdown_Click" Style="{StaticResource NavButton}"/>
             </StackPanel>
             <TextBlock Grid.Row="2" Text="最近对话" Style="{StaticResource Text.Tertiary}" Margin="12,18,0,6"/>
-            <ListBox Grid.Row="3" ItemsSource="{Binding Sessions}" SelectedItem="{Binding SelectedSession}" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
+            <ListBox x:Name="SessionList" VirtualizingPanel.ScrollUnit="Pixel" Grid.Row="3" ItemsSource="{Binding Sessions}" SelectedItem="{Binding SelectedSession}" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
               <ListBox.ItemTemplate>
                 <DataTemplate>
                   <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -82,7 +82,7 @@
               <TextBlock Grid.Column="1" Text="{Binding Status}" Style="{StaticResource Text.Tertiary}" VerticalAlignment="Top" MaxWidth="160" Margin="0,2,0,0"/>
             </Grid>
             <Border Grid.Row="1" Background="{DynamicResource Brush.StrokeSoft}"/>
-            <ListBox Grid.Row="2" ItemsSource="{Binding Messages}" ItemContainerStyle="{StaticResource MessageItem}" Margin="28,20,28,12" MaxWidth="820" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="True" VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
+            <ListBox x:Name="MessageList" Grid.Row="2" ItemsSource="{Binding Messages}" ItemContainerStyle="{StaticResource MessageItem}" Margin="28,20,28,12" MaxWidth="820" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="True" VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
               <ListBox.ItemTemplate>
                 <DataTemplate>
                   <Border CornerRadius="{StaticResource Radius.Card}">

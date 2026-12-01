@@ -16,6 +16,8 @@ public partial class LifeMainWindow : Window
     public LifeMainWindow(ChronoIsle.App.ViewModels.LifeViewModel vm, IServiceProvider serviceProvider)
     {
         InitializeComponent();
+        _ = new WheelScroll(SessionList);
+        _ = new WheelScroll(MessageList);
         DataContext = vm;
         services = serviceProvider;
     }

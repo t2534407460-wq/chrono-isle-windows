@@ -50,7 +50,7 @@
     <Compile Include="Services\SchedulingV2\*.cs" />
     <Compile Include="ViewModels\LifeViewModel.cs;ViewModels\AssistantInputViewModel.cs;Views\AssistantTaskCard.xaml.cs" />
     <Compile Include="Views\Day21HabitPanel.xaml.cs" />
-    <Compile Include="Views\LifeManagementSmes.cs" />
+    <Compile Include="Views\LifeManagementSmes.cs;Views\WheelScroll.cs" />
     <Compile Include="Views\LifeMainWindow.xaml.cs;Views\LifeSettingsWindow.xaml.cs;Views\LifeIslandWindow.xaml.cs;Views\IslandNotificationWindow.xaml.cs;Views\LifeManagementWindow.xaml.cs;Views\TrayMenuWindow.xaml.cs;Views\IslandWindowStyles.cs" />
   </ItemGroup>
   <ItemGroup>
