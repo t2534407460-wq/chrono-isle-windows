@@ -211,6 +211,48 @@ public sealed class SmesWorkItemTests
         }
     }
 
+    [Fact]
+    public async Task InstallPresetActivatesOnlyForItsAccountAndPreservesExistingConnections()
+    {
+        const string email = "preset@example.test";
+        var root = Directory.CreateTempSubdirectory("chrono-smes-preset-");
+        try
+        {
+            using var account = new CloudAccountClient(Path.Combine(root.FullName, "session"), new AccountHandler());
+            await account.LoginAsync(email, "test-only-password");
+            var id = account.Account!.UserId.ToString();
+            var store = new SmesWorkItemStore(account, new LifeDataService(Path.Combine(root.FullName, "test.db")),
+                root.FullName, () => DateTimeOffset.UtcNow);
+            var presets = Directory.CreateDirectory(Path.Combine(root.FullName, "presets")).FullName;
+            var preset = Path.Combine(presets, id + ".json");
+            var scoped = Path.Combine(root.FullName, "accounts", id, "connection.json");
+            var legacy = Path.Combine(root.FullName, "connection.json");
+            var expected = JsonSerializer.Serialize(new SmesConnection(email, "新执行人", Automatic: true), Json);
+            File.WriteAllText(Path.Combine(presets, Guid.NewGuid() + ".json"), expected);
+            Assert.Throws<InvalidOperationException>(() => store.Refresh());
+            File.WriteAllText(preset, JsonSerializer.Serialize(new SmesConnection("other@example.test", "其他人"), Json));
+            Assert.Throws<InvalidOperationException>(() => store.Refresh());
+            Assert.False(File.Exists(scoped));
+
+            File.WriteAllText(preset, expected);
+            File.WriteAllText(legacy, JsonSerializer.Serialize(new SmesConnection(email, "原执行人"), Json));
+            store.Refresh();
+            Assert.False(File.Exists(scoped));
+            File.Delete(legacy);
+            await store.SynchronizeAutomaticallyAsync(default);
+            Assert.Equal(expected, File.ReadAllText(scoped));
+            Assert.Equal("尚未配置石墨表格地址。", store.LastSyncMessage);
+            File.WriteAllText(preset, JsonSerializer.Serialize(new SmesConnection(email, "另一个执行人"), Json));
+            store.Refresh();
+            Assert.Equal(expected, File.ReadAllText(scoped));
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            root.Delete(true);
+        }
+    }
+
     sealed class AccountHandler : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

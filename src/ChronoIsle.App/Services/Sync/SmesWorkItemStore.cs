@@ -103,7 +103,7 @@ public sealed class SmesWorkItemStore
         if (account.Account is not { } current) return;
         try
         {
-            if (Read<SmesConnection>(current.UserId.ToString(), "connection.json") is { Automatic: true } connection &&
+            if (Connection(current) is { Automatic: true } connection &&
                 string.Equals(account.Account?.Email, connection.Email?.Trim(), StringComparison.OrdinalIgnoreCase))
                 LastSyncMessage = await SynchronizeAsync(cancellationToken);
         }
@@ -121,18 +121,17 @@ public sealed class SmesWorkItemStore
         {
             var (owner, _) = Binding();
             var settings = Read<SmesConnection>(owner, "connection.json")!;
-            if (string.IsNullOrWhiteSpace(settings.Url) || string.IsNullOrWhiteSpace(settings.EgoBrowser))
-                return "尚未配置石墨地址或 Ego Lite。";
+            if (string.IsNullOrWhiteSpace(settings.Url)) return "尚未配置石墨表格地址。";
             var modulePath = Path.Combine(AppContext.BaseDirectory, "Integrations", "smes-shimo.mjs");
-            if (!File.Exists(modulePath) || !Path.IsPathFullyQualified(settings.EgoBrowser) || !File.Exists(settings.EgoBrowser) ||
-                !string.Equals(Path.GetFileName(settings.EgoBrowser), "ego-browser.exe", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("未找到 Ego Lite 的 ego-browser.exe，请检查本机同步配置。");
+            if (!File.Exists(modulePath)) throw new InvalidOperationException("缺少石墨同步组件，请重新安装时屿。");
+            var browser = FindEgoBrowser(settings.EgoBrowser) ??
+                throw new InvalidOperationException("已绑定石墨执行人，请安装 Ego Lite 后再同步。");
             await Task.Run(Refresh, cancellationToken);
             RequireCurrentOwner(owner);
             var runId = Guid.NewGuid();
             var options = JsonSerializer.Serialize(new { directory = OwnerDirectory(owner), allowWrite = true, runId }, Json);
             var script = $"globalThis.chronoSmesSync={options}; await import({JsonSerializer.Serialize(new Uri(modulePath).AbsoluteUri)});";
-            var start = new ProcessStartInfo(settings.EgoBrowser)
+            var start = new ProcessStartInfo(browser)
             {
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
@@ -229,10 +228,62 @@ public sealed class SmesWorkItemStore
             throw new InvalidDataException("石墨快照的执行人或记录标识无效，已保留上一次同步结果。");
     }
 
+    internal static string? FindEgoBrowser(string? configured)
+    {
+        const string exe = "ego-browser.exe";
+        if (configured is not null && Path.IsPathFullyQualified(configured) && File.Exists(configured) &&
+            string.Equals(Path.GetFileName(configured), exe, StringComparison.OrdinalIgnoreCase)) return configured;
+
+        var active = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "share", "ego", "active_version_dir", exe);
+        if (File.Exists(active)) return active;
+        foreach (var root in new[] {
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Citro Labs", "ego lite", "Application"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "ego lite", "Application") })
+        {
+            if (!Directory.Exists(root)) continue;
+            var installed = Directory.EnumerateDirectories(root)
+                .OrderByDescending(p => Version.TryParse(Path.GetFileName(p), out var version) ? version : null)
+                .Select(p => Path.Combine(p, exe)).FirstOrDefault(File.Exists);
+            if (installed is not null) return installed;
+        }
+        return (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
+            .Select(p => p.Trim().Trim('"')).Where(Path.IsPathFullyQualified)
+            .Select(p => Path.Combine(p, exe)).FirstOrDefault(File.Exists);
+    }
+
+    SmesConnection? Connection(CloudAccount current)
+    {
+        var owner = current.UserId.ToString();
+        var scoped = Path.Combine(DirectoryPath, "accounts", owner);
+        var destination = Path.Combine(scoped, "connection.json");
+        if (File.Exists(destination)) return Read<SmesConnection>(owner, "connection.json");
+        var existing = Read<SmesConnection>(owner, "connection.json");
+        if (string.Equals(existing?.Email?.Trim(), current.Email, StringComparison.OrdinalIgnoreCase))
+            return existing;
+
+        // Keep the old queue with its owner. Only activate this preset after the matching account signs in.
+        var preset = Path.Combine(DirectoryPath, "presets", owner + ".json");
+        if (!File.Exists(preset)) return existing;
+        var content = File.ReadAllBytes(preset);
+        var binding = JsonSerializer.Deserialize<SmesConnection>(content, Json);
+        if (!string.Equals(binding?.Email?.Trim(), current.Email, StringComparison.OrdinalIgnoreCase) ||
+            string.IsNullOrWhiteSpace(binding?.Assignee)) return existing;
+        Directory.CreateDirectory(scoped);
+        var temporary = Path.Combine(scoped, Path.GetRandomFileName());
+        try
+        {
+            File.WriteAllBytes(temporary, content);
+            try { File.Move(temporary, destination); }
+            catch (IOException) when (File.Exists(destination)) { }
+        }
+        finally { File.Delete(temporary); }
+        return Read<SmesConnection>(owner, "connection.json");
+    }
+
     (string Owner, string Assignee) Binding()
     {
         var current = account.Account ?? throw new InvalidOperationException("登录时屿账号后可查看分配给你的 sMES 单。");
-        var binding = Read<SmesConnection>(current.UserId.ToString(), "connection.json");
+        var binding = Connection(current);
         if (binding is null || string.IsNullOrWhiteSpace(binding.Assignee))
             throw new InvalidOperationException("尚未配置石墨执行人与时屿账号的绑定。");
         if (!string.Equals(binding.Email?.Trim(), current.Email, StringComparison.OrdinalIgnoreCase))
