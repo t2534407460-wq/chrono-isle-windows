@@ -212,39 +212,52 @@ public sealed class SmesWorkItemTests
     }
 
     [Fact]
-    public async Task InstallPresetActivatesOnlyForItsAccountAndPreservesExistingConnections()
+    public async Task ServerBindingHandlesNewAccountsReassignmentAndRevocation()
     {
-        const string email = "preset@example.test";
-        var root = Directory.CreateTempSubdirectory("chrono-smes-preset-");
+        const string email = "new-user@example.test";
+        const string url = "https://shimo.im/tables/test?table=sheet&view=v";
+        var root = Directory.CreateTempSubdirectory("chrono-smes-binding-");
         try
         {
-            using var account = new CloudAccountClient(Path.Combine(root.FullName, "session"), new AccountHandler());
+            var handler = new AccountHandler();
+            using var account = new CloudAccountClient(Path.Combine(root.FullName, "session"), handler);
             await account.LoginAsync(email, "test-only-password");
-            var id = account.Account!.UserId.ToString();
+            var current = account.Account!;
             var store = new SmesWorkItemStore(account, new LifeDataService(Path.Combine(root.FullName, "test.db")),
                 root.FullName, () => DateTimeOffset.UtcNow);
-            var presets = Directory.CreateDirectory(Path.Combine(root.FullName, "presets")).FullName;
-            var preset = Path.Combine(presets, id + ".json");
-            var scoped = Path.Combine(root.FullName, "accounts", id, "connection.json");
-            var legacy = Path.Combine(root.FullName, "connection.json");
-            var expected = JsonSerializer.Serialize(new SmesConnection(email, "新执行人", Automatic: true), Json);
-            File.WriteAllText(Path.Combine(presets, Guid.NewGuid() + ".json"), expected);
-            Assert.Throws<InvalidOperationException>(() => store.Refresh());
-            File.WriteAllText(preset, JsonSerializer.Serialize(new SmesConnection("other@example.test", "其他人"), Json));
-            Assert.Throws<InvalidOperationException>(() => store.Refresh());
-            Assert.False(File.Exists(scoped));
+            void SetRemote(string? name) => handler.Binding = new(current.UserId, name, name is null ? null : url);
 
-            File.WriteAllText(preset, expected);
-            File.WriteAllText(legacy, JsonSerializer.Serialize(new SmesConnection(email, "原执行人"), Json));
-            store.Refresh();
-            Assert.False(File.Exists(scoped));
-            File.Delete(legacy);
+            SetRemote(null);
             await store.SynchronizeAutomaticallyAsync(default);
-            Assert.Equal(expected, File.ReadAllText(scoped));
-            Assert.Equal("尚未配置石墨表格地址。", store.LastSyncMessage);
-            File.WriteAllText(preset, JsonSerializer.Serialize(new SmesConnection(email, "另一个执行人"), Json));
-            store.Refresh();
-            Assert.Equal(expected, File.ReadAllText(scoped));
+            Assert.Contains("联系管理员", store.LastSyncMessage);
+            Assert.Throws<InvalidOperationException>(() => store.Refresh());
+
+            SetRemote("新执行人甲");
+            await store.RefreshServerBindingAsync(current, default);
+            Assert.Empty(store.Refresh().Items);
+            var accountRoot = Path.Combine(root.FullName, "accounts");
+            var dirA = Path.GetDirectoryName(Assert.Single(Directory.GetFiles(accountRoot, "connection.json", SearchOption.AllDirectories)))!;
+            var sample = new SmesSourceRecord("r1", "新执行人甲", "缓存单", null, null, null, "7.0",
+                DateOnly.FromDateTime(DateTime.Today), "进行中", null, null, null, null);
+            File.WriteAllText(Path.Combine(dirA, "snapshot.json"), JsonSerializer.Serialize(new SmesSnapshot(sample.Assignee, DateTimeOffset.UtcNow, [sample]), Json));
+            Assert.Single(store.Refresh().Items);
+            store.AddUpdate("r1", "88");
+            var outbox = File.ReadAllText(Path.Combine(dirA, "outbox.json"));
+
+            SetRemote("新执行人乙");
+            await store.RefreshServerBindingAsync(current, default);
+            Assert.Empty(store.Refresh().Items);
+            Assert.Equal(2, Directory.GetFiles(accountRoot, "connection.json", SearchOption.AllDirectories).Length);
+            Assert.Equal(outbox, File.ReadAllText(Path.Combine(dirA, "outbox.json")));
+            handler.Binding = new(Guid.NewGuid(), "错误账号", url);
+            await Assert.ThrowsAsync<InvalidDataException>(() => store.RefreshServerBindingAsync(current, default));
+            SetRemote(null);
+            await store.RefreshServerBindingAsync(current, default);
+            Assert.Throws<InvalidOperationException>(() => store.Refresh());
+            SetRemote("新执行人甲");
+            await store.RefreshServerBindingAsync(current, default);
+            Assert.Single(store.Refresh().Items);
+            Assert.Equal(outbox, File.ReadAllText(Path.Combine(dirA, "outbox.json")));
         }
         finally
         {
@@ -255,7 +268,16 @@ public sealed class SmesWorkItemTests
 
     sealed class AccountHandler : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new CloudTokens("test-access", "test-refresh", 900, Guid.NewGuid())) });
+        public SmesServerBinding? Binding { get; set; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri!.AbsolutePath == "/island-api/v1/smes/binding")
+            {
+                Assert.Equal(HttpMethod.Get, request.Method);
+                Assert.Equal("Bearer test-access", request.Headers.Authorization?.ToString());
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(Binding) });
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new CloudTokens("test-access", "test-refresh", 900, Guid.NewGuid())) });
+        }
     }
 }

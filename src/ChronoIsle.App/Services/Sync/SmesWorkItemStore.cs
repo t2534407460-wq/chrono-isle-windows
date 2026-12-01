@@ -9,7 +9,7 @@ namespace ChronoIsle.App.Services.Sync;
 
 public sealed record SmesConnection(string Email, string Assignee, string? Url = null, string? EgoBrowser = null, bool Automatic = false);
 public sealed record SmesSnapshot(string Assignee, DateTimeOffset CapturedAt, SmesSourceRecord[] Records, Guid? RunId = null);
-public sealed record SmesWorkItems(IReadOnlyList<SmesWorkItem> Items, DateTimeOffset? LastSnapshot, IReadOnlyList<SmesWorkItem> History);
+public sealed record SmesWorkItems(IReadOnlyList<SmesWorkItem> Items, DateTimeOffset? LastSnapshot, IReadOnlyList<SmesWorkItem> History, string? Scope = null);
 
 public sealed class SmesWorkItemStore
 {
@@ -75,11 +75,11 @@ public sealed class SmesWorkItemStore
                 .ToArray();
             WriteOutbox(owner, assignee, items);
             return new SmesWorkItems(items.OrderBy(item => item.IsComplete).ThenBy(item => item.Source.DueDate is null)
-                .ThenBy(item => item.Source.DueDate).ThenBy(item => item.Source.Title, StringComparer.CurrentCulture).ToArray(), last, history);
+                .ThenBy(item => item.Source.DueDate).ThenBy(item => item.Source.Title, StringComparer.CurrentCulture).ToArray(), last, history, owner);
         });
     }
 
-    public void SaveChecks(string id, IReadOnlyList<SmesCheck> checks) => Update(id, item => item.SaveChecks(checks));
+    public void SaveChecks(string id, IReadOnlyList<SmesCheck> checks, string? scope = null) => Update(id, scope, item => item.SaveChecks(checks));
 
     internal IReadOnlyList<SmesWorkItem> ReadPendingReminders()
     {
@@ -93,34 +93,42 @@ public sealed class SmesWorkItemStore
         });
     }
 
-    public void ConfirmReport(string id, IReadOnlyList<SmesCheck> checks) =>
-        Update(id, item => item.SaveChecks(checks).ConfirmReport(now()));
+    public void ConfirmReport(string id, IReadOnlyList<SmesCheck> checks, string? scope = null) =>
+        Update(id, scope, item => item.SaveChecks(checks).ConfirmReport(now()));
 
-    public void AddUpdate(string id, string area) => Update(id, item => item.AddUpdate(area, now()));
+    public void AddUpdate(string id, string area, string? scope = null) => Update(id, scope, item => item.AddUpdate(area, now()));
 
     public async Task SynchronizeAutomaticallyAsync(CancellationToken cancellationToken)
     {
-        if (account.Account is not { } current) return;
+        if (account.Account is null) return;
         try
         {
-            if (Connection(current) is { Automatic: true } connection &&
-                string.Equals(account.Account?.Email, connection.Email?.Trim(), StringComparison.OrdinalIgnoreCase))
-                LastSyncMessage = await SynchronizeAsync(cancellationToken);
+            LastSyncMessage = await SynchronizeAsync(true, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
-        catch (Exception ex) when (ex is InvalidOperationException or IOException or JsonException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or InvalidDataException or JsonException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
             LastSyncMessage = ex is InvalidOperationException ? ex.Message : "石墨同步未完成，请检查本机连接配置。";
         }
     }
 
-    public async Task<string> SynchronizeAsync(CancellationToken cancellationToken = default)
+    public Task<string> SynchronizeAsync(CancellationToken cancellationToken = default) => SynchronizeAsync(false, cancellationToken);
+
+    async Task<string> SynchronizeAsync(bool automatic, CancellationToken cancellationToken)
     {
         if (!await browserGate.WaitAsync(0, cancellationToken)) return "正在同步石墨，请稍等。";
         try
         {
+            var current = account.Account ?? throw new InvalidOperationException("请先登录时屿账号。");
+            var remote = await RefreshServerBindingAsync(current, cancellationToken);
+            if (remote.Assignee is null) return LastSyncMessage = Unbound;
             var (owner, _) = Binding();
+            RequireCurrentOwner(owner);
             var settings = Read<SmesConnection>(owner, "connection.json")!;
+            if (settings?.Assignee?.Trim() != remote.Assignee || settings.Url != remote.Url ||
+                !string.Equals(settings.Email?.Trim(), current.Email, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("本机连接已变化，请重新同步以取得服务器绑定。");
+            if (automatic && !settings.Automatic) return LastSyncMessage ?? "";
             if (string.IsNullOrWhiteSpace(settings.Url)) return "尚未配置石墨表格地址。";
             var modulePath = Path.Combine(AppContext.BaseDirectory, "Integrations", "smes-shimo.mjs");
             if (!File.Exists(modulePath)) throw new InvalidOperationException("缺少石墨同步组件，请重新安装时屿。");
@@ -170,6 +178,9 @@ public sealed class SmesWorkItemStore
             await Task.Run(Refresh, cancellationToken);
             return LastSyncMessage = output.Split('\n').Select(line => line.Trim()).LastOrDefault(line => line.StartsWith("石墨同步读取", StringComparison.Ordinal)) ?? "石墨同步完成。";
         }
+        catch (System.Net.Http.HttpRequestException ex) { throw new InvalidOperationException("无法连接时屿服务器，石墨同步已暂停。", ex); }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        { throw new InvalidOperationException("获取石墨绑定超时，请稍后重试。", ex); }
         finally { browserGate.Release(); }
     }
 
@@ -183,9 +194,10 @@ public sealed class SmesWorkItemStore
             ? message : "石墨同步未完成。请确认 Ego Lite 已登录并能打开指定表格。";
     }
 
-    void Update(string id, Func<SmesWorkItem, SmesWorkItem> update)
+    void Update(string id, string? scope, Func<SmesWorkItem, SmesWorkItem> update)
     {
         var (owner, assignee) = Binding();
+        if (scope is not null && scope != owner) throw new InvalidOperationException("石墨执行人绑定已变化，请重新打开事项。");
         Refresh(); // 先合并最新责任人及版本，避免对已转派或变更版本的记录报工。
         queue.Execute(unit =>
         {
@@ -251,49 +263,80 @@ public sealed class SmesWorkItemStore
             .Select(p => Path.Combine(p, exe)).FirstOrDefault(File.Exists);
     }
 
-    SmesConnection? Connection(CloudAccount current)
-    {
-        var owner = current.UserId.ToString();
-        var scoped = Path.Combine(DirectoryPath, "accounts", owner);
-        var destination = Path.Combine(scoped, "connection.json");
-        if (File.Exists(destination)) return Read<SmesConnection>(owner, "connection.json");
-        var existing = Read<SmesConnection>(owner, "connection.json");
-        if (string.Equals(existing?.Email?.Trim(), current.Email, StringComparison.OrdinalIgnoreCase))
-            return existing;
+    const string Unbound = "服务器尚未给当前时屿账号绑定石墨执行人，请联系管理员。";
+    sealed record CachedBinding(SmesServerBinding Binding, bool UsesOriginalDirectory);
 
-        // Keep the old queue with its owner. Only activate this preset after the matching account signs in.
-        var preset = Path.Combine(DirectoryPath, "presets", owner + ".json");
-        if (!File.Exists(preset)) return existing;
-        var content = File.ReadAllBytes(preset);
-        var binding = JsonSerializer.Deserialize<SmesConnection>(content, Json);
-        if (!string.Equals(binding?.Email?.Trim(), current.Email, StringComparison.OrdinalIgnoreCase) ||
-            string.IsNullOrWhiteSpace(binding?.Assignee)) return existing;
-        Directory.CreateDirectory(scoped);
-        var temporary = Path.Combine(scoped, Path.GetRandomFileName());
+    string BindingPath(Guid owner) => Path.Combine(DirectoryPath, "accounts", owner.ToString(), "server-binding.json");
+
+    static string Scope(CachedBinding cached)
+    {
+        var binding = cached.Binding;
+        if (cached.UsesOriginalDirectory) return binding.OwnerId.ToString();
+        // Separate queues and item history when the administrator assigns a different person or table.
+        var identity = JsonSerializer.SerializeToUtf8Bytes(new[] { binding.Assignee, binding.Url }, Json);
+        var hash = System.Security.Cryptography.SHA256.HashData(identity);
+        return binding.OwnerId + "_" + Convert.ToHexString(hash);
+    }
+
+    internal async Task<SmesServerBinding> RefreshServerBindingAsync(CloudAccount current, CancellationToken ct)
+    {
+        var binding = await account.FetchSmesBindingAsync(current.UserId, ct);
+        var owner = current.UserId.ToString();
+        RequireCurrentOwner(owner);
+        var old = Read<SmesConnection>(owner, "connection.json");
+        var same = old is not null && string.Equals(old.Email?.Trim(), current.Email, StringComparison.OrdinalIgnoreCase)
+            && old.Assignee?.Trim() == binding.Assignee && old.Url == binding.Url;
+        var cached = new CachedBinding(binding, same);
+        if (binding.Assignee is not null && !same)
+        {
+            var directory = OwnerDirectory(Scope(cached));
+            SaveJson(Path.Combine(directory, "connection.json"), new SmesConnection(current.Email, binding.Assignee, binding.Url, Automatic: true));
+        }
+        SaveJson(BindingPath(current.UserId), cached);
+        return binding;
+    }
+
+    static void SaveJson<T>(string path, T value)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(value, Json);
+        if (File.Exists(path) && File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes)) return;
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var temp = path + "." + Guid.NewGuid().ToString("N");
         try
         {
-            File.WriteAllBytes(temporary, content);
-            try { File.Move(temporary, destination); }
-            catch (IOException) when (File.Exists(destination)) { }
+            File.WriteAllBytes(temp, bytes);
+            File.Move(temp, path, overwrite: true);
         }
-        finally { File.Delete(temporary); }
-        return Read<SmesConnection>(owner, "connection.json");
+        finally { File.Delete(temp); }
     }
 
     (string Owner, string Assignee) Binding()
     {
         var current = account.Account ?? throw new InvalidOperationException("登录时屿账号后可查看分配给你的 sMES 单。");
-        var binding = Connection(current);
+        var path = BindingPath(current.UserId);
+        if (File.Exists(path))
+        {
+            using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var cached = JsonSerializer.Deserialize<CachedBinding>(input, Json);
+            if (cached?.Binding.OwnerId != current.UserId) throw new InvalidDataException("服务器绑定缓存与当前账号不符。");
+            if (cached.Binding.Assignee is null) throw new InvalidOperationException(Unbound);
+            return (Scope(cached), cached.Binding.Assignee);
+        }
+
+        // Before the first online refresh, an upgraded installation can still view previously downloaded orders.
+        var owner = current.UserId.ToString();
+        var binding = Read<SmesConnection>(owner, "connection.json");
         if (binding is null || string.IsNullOrWhiteSpace(binding.Assignee))
-            throw new InvalidOperationException("尚未配置石墨执行人与时屿账号的绑定。");
+            throw new InvalidOperationException("请点击同步石墨，获取当前账号的服务器绑定。");
         if (!string.Equals(binding.Email?.Trim(), current.Email, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("当前时屿账号未绑定此石墨执行人。");
-        return (current.UserId.ToString(), binding.Assignee.Trim());
+        return (owner, binding.Assignee.Trim());
     }
 
     void RequireCurrentOwner(string owner)
     {
-        if (account.Account?.UserId.ToString() != owner) throw new InvalidOperationException("登录账号已变化，请重新打开 sMES 单。");
+        if (account.Account?.UserId.ToString() != owner.Split('_', 2)[0])
+            throw new InvalidOperationException("登录账号已变化，请重新打开 sMES 单。");
     }
 
     DateOnly Today() => DateOnly.FromDateTime(now().ToOffset(SmesWorkItem.BusinessOffset).DateTime);
@@ -301,6 +344,7 @@ public sealed class SmesWorkItemStore
     string OwnerDirectory(string owner)
     {
         var scoped = Path.Combine(DirectoryPath, "accounts", owner);
+        if (owner.Contains('_')) return scoped;
         return File.Exists(Path.Combine(scoped, "connection.json")) ? scoped : DirectoryPath;
     }
 

@@ -365,6 +365,8 @@ public partial class App : System.Windows.Application
     {
         var store = services!.GetRequiredService<ChronoIsle.App.Services.Sync.SmesWorkItemStore>();
         var token = smesSyncLifetime.Token;
+        services!.GetRequiredService<ChronoIsle.App.Services.Sync.CloudAccountClient>().SignedIn +=
+            async (_, _) => await store.SynchronizeAutomaticallyAsync(token);
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
         timer.Tick += async (_, _) =>
         {

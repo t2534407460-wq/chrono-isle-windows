@@ -13,8 +13,6 @@
 #define MyAppURL "https://gitee.com/Tr11111/chrono-isle-windows"
 #define MyAppExeName "ChronoIsle.exe"
 #define StagingDir GetEnv("STAGING_DIR")
-; Optional private installer input: a <ChronoIsle user GUID>.json connection preset.
-#define SmesPreset GetEnv("SMES_ACCOUNT_PRESET")
 
 #if MyAppVersion == ""
   #define MyAppVersion "0.0.0-dev"
@@ -36,11 +34,7 @@ DefaultGroupName=ChronoIsle
 DisableProgramGroupPage=yes
 LicenseFile=..\LICENSE
 OutputDir=..\installer-output
-#if SmesPreset != ""
-OutputBaseFilename=ChronoIsle-Setup-{#MyAppVersion}-win-x64-sMES
-#else
 OutputBaseFilename=ChronoIsle-Setup-{#MyAppVersion}-win-x64
-#endif
 Compression=lzma2/ultra
 SolidCompression=yes
 PrivilegesRequired=lowest
@@ -67,9 +61,6 @@ Name: "startupicon"; Description: "Start 时屿 ChronoIsle automatically when I 
 [Files]
 ; 整个 staging dir（已经有完整运行时 + hooks + setup + 文档）—— 复制到安装目录
 Source: "{#StagingDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-#if SmesPreset != ""
-Source: "{#SmesPreset}"; DestDir: "{localappdata}\ChronoIsle\SmesSync\presets"; Flags: ignoreversion uninsneveruninstall
-#endif
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

@@ -11,6 +11,7 @@ namespace ChronoIsle.App.Services.Sync;
 public sealed record CloudTokens(string AccessToken, string RefreshToken, int ExpiresIn, Guid UserId);
 public sealed record CloudEmailChallenge(Guid ChallengeId, DateTimeOffset ExpiresAt);
 public sealed record CloudAccount(Guid UserId, string Email, Guid DeviceId);
+public sealed record SmesServerBinding(Guid OwnerId, string? Assignee, string? Url);
 public sealed class CloudAccountClient : IDisposable
 {
     static readonly Uri Identity = new("https://zhuisu.leadjet.com.cn/identity/v1/");
@@ -22,6 +23,7 @@ public sealed class CloudAccountClient : IDisposable
     CloudTokens? tokens;
     DateTimeOffset expires;
     public CloudAccount? Account { get; private set; }
+    public event EventHandler? SignedIn;
     public CloudAccountClient(string? directory = null, HttpMessageHandler? handler = null)
     {
         this.directory = directory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ChronoIsle", "Account");
@@ -52,6 +54,24 @@ public sealed class CloudAccountClient : IDisposable
         }
         finally { sessionLock.Release(); }
     }
+    internal async Task<SmesServerBinding> FetchSmesBindingAsync(Guid owner, CancellationToken ct)
+    {
+        if (Account?.UserId != owner) throw new InvalidOperationException("请先登录当前时屿账号。");
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://zhuisu.leadjet.com.cn/island-api/v1/smes/binding");
+        request.Headers.Authorization = new("Bearer", await AccessTokenAsync(ct));
+        using var response = await http.SendAsync(request, ct);
+        if (!response.IsSuccessStatusCode) throw new InvalidOperationException(
+            response.StatusCode == HttpStatusCode.Unauthorized ? "时屿登录已失效，请重新登录。" : "未能从服务器取得石墨执行人绑定，请稍后重试。");
+        var value = await response.Content.ReadFromJsonAsync<SmesServerBinding>(Json, ct);
+        if (Account?.UserId != owner || value?.OwnerId != owner)
+            throw new InvalidDataException("石墨执行人绑定与当前登录账号不符。");
+        if (value.Assignee is null ? value.Url is not null :
+            string.IsNullOrWhiteSpace(value.Assignee) || !Uri.TryCreate(value.Url, UriKind.Absolute, out var uri) ||
+            uri.Scheme != "https" || uri.Host != "shimo.im" || !uri.AbsolutePath.StartsWith("/tables/", StringComparison.Ordinal))
+            throw new InvalidDataException("服务器返回的石墨执行人或表格地址无效。");
+        return value;
+    }
+
     public async Task LogoutAsync(CancellationToken ct = default)
     {
         await sessionLock.WaitAsync(ct);
@@ -70,6 +90,7 @@ public sealed class CloudAccountClient : IDisposable
         catch (InvalidOperationException)
         { using var response = await http.PostAsJsonAsync("sessions/revoke", new { refreshToken = value.RefreshToken }, Json, ct); throw; }
         finally { sessionLock.Release(); }
+        SignedIn?.Invoke(this, EventArgs.Empty);
     }
     void Save(CloudTokens value, string email)
     {

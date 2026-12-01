@@ -68,8 +68,12 @@ public partial class LifeManagementWindow
             }
             catch (Exception ex) when (IsSmesSyncError(ex))
             {
-                if (IsLoaded && showingSmes && version == smesRenderVersion && owner == store.ReminderOwner)
+                if (IsLoaded && version == smesRenderVersion && owner == store.ReminderOwner)
                 {
+                    smesOverview.Children.Clear();
+                    renderedSmes = null;
+                    SmesItems.Children.Clear();
+                    SmesSyncTime.Text = SmesMatchCount.Text = "";
                     SmesSyncStatus.Text = SmesError(ex);
                     SmesSyncStatus.Visibility = Visibility.Visible;
                 }
@@ -122,6 +126,7 @@ public partial class LifeManagementWindow
         try
         {
             var current = snapshot ?? smesStore.Refresh();
+            if (current.Scope != renderedSmes?.Scope) force = true;
             // 自动刷新避免覆盖正在编辑的清单。保存和报工前，数据层仍会重新核对石墨快照。
             if (!force && SmesItems.Children.OfType<Expander>().Any(card => card.IsExpanded && card.Tag is true))
             {
@@ -301,6 +306,7 @@ public partial class LifeManagementWindow
 
     StackPanel BuildSmesChecklist(SmesWorkItem item, bool inSource)
     {
+        var scope = renderedSmes?.Scope;
         var content = new StackPanel();
         if (!string.IsNullOrWhiteSpace(item.Source.Description))
             content.Children.Add(new TextBlock { Text = item.Source.Description, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) });
@@ -398,7 +404,7 @@ public partial class LifeManagementWindow
             editor.Detail.TextChanged += (_, _) => UpdateReport();
         }
         UpdateReport();
-        save.Click += (_, _) => SaveSmes(item.Source.Id, ReadChecks(), report: false);
+        save.Click += (_, _) => SaveSmes(item.Source.Id, ReadChecks(), false, scope);
         report.Click += async (_, _) =>
         {
             var prompt = new StackPanel();
@@ -413,7 +419,7 @@ public partial class LifeManagementWindow
             buttons.Children.Add(cancel);
             buttons.Children.Add(confirm);
             dialog.Loaded += (_, _) => cancel.Focus();
-            if (dialog.ShowDialog() == true && SaveSmes(item.Source.Id, ReadChecks(), report: true)) await SyncSmes(item.Source.Id);
+            if (dialog.ShowDialog() == true && SaveSmes(item.Source.Id, ReadChecks(), true, scope)) await SyncSmes(item.Source.Id);
         };
         return content;
     }
@@ -421,6 +427,7 @@ public partial class LifeManagementWindow
     void AddSmesUpdateControls(StackPanel content, SmesWorkItem item, bool inSource)
     {
         var sections = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
+        var scope = renderedSmes?.Scope;
         if (inSource)
         {
             var actions = new WrapPanel();
@@ -430,7 +437,7 @@ public partial class LifeManagementWindow
                 var queued = item.UpdateHistory.Any(update => update.Area == area && !update.Confirmed);
                 var button = new Button { Content = updated ? $"{area}已更新" : queued ? $"{area}待同步" : $"标记{area}已更新",
                     IsEnabled = !updated && !queued, Margin = new Thickness(0, 0, 8, 6) };
-                button.Click += async (_, _) => await AddSmesArea(item.Source.Id, area);
+                button.Click += async (_, _) => await AddSmesArea(item.Source.Id, area, scope);
                 actions.Children.Add(button);
             }
             sections.Children.Add(actions);
@@ -454,11 +461,11 @@ public partial class LifeManagementWindow
         content.Children.Add(sections);
     }
 
-    async Task AddSmesArea(string id, string area)
+    async Task AddSmesArea(string id, string area, string? scope)
     {
         try
         {
-            smesStore!.AddUpdate(id, area);
+            smesStore!.AddUpdate(id, area, scope);
             RefreshSmes(force: true, id);
         }
         catch (Exception ex) when (IsSmesSyncError(ex))
@@ -470,12 +477,12 @@ public partial class LifeManagementWindow
         await SyncSmes(id);
     }
 
-    bool SaveSmes(string id, SmesCheck[] checks, bool report)
+    bool SaveSmes(string id, SmesCheck[] checks, bool report, string? scope)
     {
         try
         {
-            if (report) smesStore!.ConfirmReport(id, checks);
-            else smesStore!.SaveChecks(id, checks);
+            if (report) smesStore!.ConfirmReport(id, checks, scope);
+            else smesStore!.SaveChecks(id, checks, scope);
             RefreshSmes(force: true, id);
             SetThemeResource(Result, TextBlock.ForegroundProperty, "Brush.Success");
             Result.Text = report ? "报工已记录，等待石墨同步结果。" : "确认清单已保存。";
@@ -509,7 +516,7 @@ public partial class LifeManagementWindow
         }
     }
 
-    static bool IsSmesSyncError(Exception ex) => ex is InvalidOperationException or IOException or UnauthorizedAccessException or JsonException or
+    static bool IsSmesSyncError(Exception ex) => ex is InvalidOperationException or IOException or InvalidDataException or UnauthorizedAccessException or JsonException or
         Microsoft.Data.Sqlite.SqliteException or System.ComponentModel.Win32Exception;
     static string SmesError(Exception ex) => ex is JsonException or UnauthorizedAccessException ? "石墨同步文件无法读取，请检查本机同步配置。" : ex.Message;
 }
