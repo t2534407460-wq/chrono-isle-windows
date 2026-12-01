@@ -65,7 +65,7 @@ public partial class LifeIslandWindow : Window
     NamingKind? resultKind;
     NamingFormatValue? recommendation;
     int candidateIndex;
-    readonly DispatcherTimer focusTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    long nextPanelRefresh;
     readonly RectangleGeometry taskbarClipGeometry = new();
     FocusSession? activeFocus;
     FocusCompletion? pendingFocusCompletion;
@@ -222,7 +222,6 @@ public partial class LifeIslandWindow : Window
         this.focus = focus;
         this.reports = reports;
         this.islandState = islandState;
-        focusTimer.Tick += (_, _) => RefreshFocusSummary();
         this.preferences = preferences;
         collapsedPreferences = preferences.Load();
         this.theme = theme;
@@ -260,7 +259,7 @@ public partial class LifeIslandWindow : Window
         media.SnapshotChanged += _ =>
         {
             audioSpectrum.RefreshCaptureDevice();
-            Dispatcher.BeginInvoke(Refresh);
+            Dispatcher.BeginInvoke(() => RefreshCore(refreshToday: false, refreshPanels: false));
         };
         telemetry.SnapshotChanged += snapshot => Dispatcher.BeginInvoke(() => UpdateTelemetryView(snapshot));
         assistant.Messages.CollectionChanged += (_, _) => Dispatcher.BeginInvoke(UpdateQuickAskView);
@@ -268,6 +267,11 @@ public partial class LifeIslandWindow : Window
         Header.ContextMenuOpening += Header_ContextMenuOpening;
         Header.ContextMenu = CreateQuickActionMenu();
         clockTimer.Tick += (_, _) => RefreshClockAndState();
+        ExpandedScrollViewer.ScrollChanged += (_, e) =>
+        {
+            if (e.VerticalChange != 0)
+                nextPanelRefresh = Math.Max(nextPanelRefresh, Environment.TickCount64 + 1500);
+        };
         this.taskAttributes = taskAttributes;
         collapseTimer.Tick += (_, _) => AutoCollapse();
         topDockHoverExitTimer.Tick += (_, _) => ConfirmTopDockHoverExit();
@@ -305,7 +309,6 @@ public partial class LifeIslandWindow : Window
             StopNetworkSpeedTestSpinner();
             StopNetworkSpeedTestGaugeAnimation();
             clockTimer.Stop();
-            focusTimer.Stop();
             collapseTimer.Stop();
             headerSingleClickTimer.Stop();
             topDockHoverExitTimer.Stop();
@@ -321,7 +324,6 @@ public partial class LifeIslandWindow : Window
             RestoreInitialPlacement();
             RefreshClockAndState();
             clockTimer.Start();
-            focusTimer.Start();
         };
         preferences.Changed += () => Dispatcher.BeginInvoke(() =>
         {
@@ -759,7 +761,8 @@ public partial class LifeIslandWindow : Window
     void RefreshClockAndState()
     {
         Clock.Text = DateTime.Now.ToString("HH:mm:ss");
-        try { RefreshCore(refreshToday: todayPanel?.IsMouseOver != true && todayDashboardContent?.IsKeyboardFocusWithin != true); }
+        try { RefreshCore(refreshToday: todayPanel?.IsMouseOver != true && todayDashboardContent?.IsKeyboardFocusWithin != true,
+            refreshPanels: Environment.TickCount64 >= nextPanelRefresh); }
         catch (ObjectDisposedException exception)
         {
             System.Diagnostics.Debug.WriteLine($"Unable to refresh island state: {exception.Message}");
@@ -769,7 +772,7 @@ public partial class LifeIslandWindow : Window
     void Refresh()
         => RefreshCore(refreshToday: true);
 
-    void RefreshCore(bool refreshToday)
+    void RefreshCore(bool refreshToday, bool refreshPanels = true)
     {
         if (isClosed) return;
         var now = DateTimeOffset.Now;
@@ -841,9 +844,14 @@ public partial class LifeIslandWindow : Window
         if (collapsedMedia is not null) SetTopDockFolded(false);
         else RefreshTopDockAutoFold();
         ResizeCollapsedToContent();
-        BuildCalendar();
-        BuildDayAgenda();
-        if (refreshToday && !HasOpenDropDown() &&
+        if (!expanded || !refreshPanels) return;
+        nextPanelRefresh = Environment.TickCount64 + 15000;
+        if (CalendarPanel.Visibility == Visibility.Visible)
+        {
+            BuildCalendar();
+            BuildDayAgenda();
+        }
+        if (refreshToday && todayPanel?.Visibility == Visibility.Visible && !HasOpenDropDown() &&
             !(todayDashboardContent?.IsKeyboardFocusWithin == true && Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase))
             BuildTodayDashboard();
         ResizeExpandedToContent();
@@ -998,12 +1006,6 @@ public partial class LifeIslandWindow : Window
         IslandIndicatorState.ReminderOnly => "蓝色：有尚未到点的提醒或今日日程，且没有待办。",
         _ => "绿色：没有待办，当前空闲。"
     };
-
-    void RefreshFocusSummary()
-    {
-        var hadFocus = activeFocus is not null;
-        if (!TryRenderFocusSummary() && hadFocus) Refresh();
-    }
 
     bool TryRenderFocusSummary()
     {
@@ -1214,7 +1216,6 @@ public partial class LifeIslandWindow : Window
         ExpandedContent.Children.Insert(3, todayPanel);
         todayPanel.Visibility = Visibility.Collapsed;
         CalendarPanel.Visibility = Visibility.Visible;
-        BuildTodayDashboard();
     }
 
     void BuildTodayDashboard()
@@ -2099,6 +2100,8 @@ public partial class LifeIslandWindow : Window
         QuickAskPanel.Visibility = Visibility.Collapsed;
         ToolsPanel.Visibility = Visibility.Collapsed;
         SelectDashboardTab(CalendarDashboardTab);
+        BuildCalendar();
+        BuildDayAgenda();
         Touch();
     }
 
@@ -2725,6 +2728,7 @@ public partial class LifeIslandWindow : Window
         TelemetryNetworkStatus.Text = label;
         TelemetryLatency.Text = enabled && snapshot.LatencyMilliseconds is { } value ? $"{value} ms" : "-- ms";
         NetworkLatencySummary.Text = TelemetryLatency.Text;
+        if (!expanded || TelemetryPanel.Visibility != Visibility.Visible) return;
         TelemetryUploadSpeed.Text = FormatRate(snapshot.UploadBytesPerSecond);
         TelemetryDownloadSpeed.Text = FormatRate(snapshot.DownloadBytesPerSecond);
         TelemetryCpuText.Text = $"{snapshot.CpuPercent:0}%";
@@ -3833,6 +3837,7 @@ public partial class LifeIslandWindow : Window
         DashboardTabs.Visibility = Visibility.Visible;
         ExpandedScrollViewer.ScrollToTop();
         expanded = true;
+        Refresh();
         AnimateExpandedState(true);
         Touch();
         if (placement == IslandPlacement.Top && !pointerHover)

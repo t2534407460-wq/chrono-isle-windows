@@ -57,6 +57,11 @@ try {
       attempted.set(cell.id, { report: queuedReport, areas });
       let stage = "定位记录";
       try {
+        if (queuedReport) {
+          const result = await readView(page, false, [], { report: queuedReport, areas });
+          if (result.reportError) { failures.set(cell.id, result.reportError); continue; }
+          if (result.reportSubmitted) continue;
+        }
         await positionRecord(cell);
         stage = "打开并核对记录详情";
         await openRecord(cell.id);
@@ -131,8 +136,8 @@ async function readCurrentView(sourcePage, rewriteVersions, versionIds = []) {
   return readView(sourcePage, rewriteVersions, versionIds);
 }
 
-async function readView(sourcePage, rewriteVersions, versionIds) {
-  return sourcePage.evaluate(({ tableId, viewId, assignee, updateAreas, versionAliases, rewriteVersions, versionIds }) => {
+async function readView(sourcePage, rewriteVersions, versionIds, reportWrite = null) {
+  return sourcePage.evaluate(({ tableId, viewId, assignee, updateAreas, versionAliases, rewriteVersions, versionIds, reportWrite }) => {
     // 复用石墨已加载的表格模型。虚拟单元格只覆盖当前视口，不能用于判断同步结果是否完整。
     const grid = document.querySelector(".sm-grid-view-container");
     const reactKey = grid && Object.keys(grid).find(key => key.startsWith("__reactInternalInstance$") || key.startsWith("__reactFiber$"));
@@ -221,6 +226,45 @@ async function readView(sourcePage, rewriteVersions, versionIds) {
       if (row.progress) records.push({ ...row, id, number: index + 1, title: row.title || "未命名需求" });
     }
     const versionField = columns.version.getGuid();
+    if (reportWrite) {
+      const { report, areas } = reportWrite;
+      const id = report.recordId;
+      const row = records.find(record => record.id === id);
+      const version = value => versionAliases[value?.trim()] ?? value?.trim();
+      const text = value => (value ?? "").replace(/\r\n?/g, "\n").trim();
+      const directory = text(report.updateDirectory);
+      const complete = row?.progress === "已完成" && row.progressPercent === 100 &&
+        row.actualFinishDate === report.actualFinishDate && text(row.updateDirectory) === directory;
+      if (!row || row.assignee !== report.assignee || version(row.version) !== version(report.expectedVersion) ||
+          (!complete && (!["待开始", "进行中"].includes(row.progress) || ![report.priorPercent, 100].includes(row.progressPercent) ||
+          ![report.priorFinishDate, report.actualFinishDate].includes(row.actualFinishDate) ||
+          ![text(report.priorDirectory), directory].includes(text(row.updateDirectory))))) {
+        return { reportError: "记录已转派或报工字段已变化，请核对石墨" };
+      }
+      const fields = [columns.progress, columns.progressPercent, columns.actualFinishDate, columns.updateDirectory, columns.updateProgress];
+      if (app.isEditable?.() !== true || view.hasEditPermission?.() !== true || table.isSyncedTable?.() !== false ||
+          fields.some(column => column.isSynced) || typeof app.getAdvancedPermission !== "function" ||
+          app.getAdvancedPermission(tableId) || typeof app.updateValues !== "function") return { reportSubmitted: false };
+      const choiceId = (column, name) => {
+        const matches = options(column).filter(option => option.name?.trim() === name);
+        if (matches.length !== 1) throw new Error("石墨选项缺失或重复。");
+        return matches[0].guid;
+      };
+      const destinations = [...new Set([...row.updateProgress, ...areas, ...(report.requiresDefaultUpdates ? ["88", "测试区"] : [])])];
+      if (destinations.some(area => !row.updateProgress.includes(area) && !updateAreas.includes(area)))
+        return { reportError: "石墨更新区域无效" };
+      const serial = (Date.parse(report.actualFinishDate + "T00:00:00Z") - Date.UTC(1899, 11, 30)) / 86400000;
+      if (!Number.isInteger(serial)) return { reportError: "报工日期无效" };
+      // 用石墨自身的编辑命令一次更新同一行，避免虚拟行滚动和逐字段保存产生部分写入。
+      app.updateValues(tableId, { [id]: {
+        [columns.progress.getGuid()]: choiceId(columns.progress, "已完成"),
+        [columns.progressPercent.getGuid()]: 1,
+        [columns.actualFinishDate.getGuid()]: serial,
+        [columns.updateDirectory.getGuid()]: report.updateDirectory,
+        [columns.updateProgress.getGuid()]: destinations.map(area => choiceId(columns.updateProgress, area))
+      } });
+      return { reportSubmitted: true };
+    }
     const verifiedVersions = versionIds.map(id => [id, table.getValue(id, versionField) ?? null]);
     let versionChanges = [];
     let blockedVersions = [];
@@ -245,7 +289,7 @@ async function readView(sourcePage, rewriteVersions, versionIds) {
       }
     }
     return { scanned: ids.length, records, versionChanges, blockedVersions, verifiedVersions };
-  }, { tableId: url.searchParams.get("table"), viewId: url.searchParams.get("view"), assignee, updateAreas, versionAliases, rewriteVersions, versionIds });
+  }, { tableId: url.searchParams.get("table"), viewId: url.searchParams.get("view"), assignee, updateAreas, versionAliases, rewriteVersions, versionIds, reportWrite });
 }
 
 async function scrollGrid(dx, dy) {

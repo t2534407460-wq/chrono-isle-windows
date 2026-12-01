@@ -46,7 +46,7 @@ public sealed class SmesWorkItemStore
     public SmesWorkItems Refresh()
     {
         var (owner, assignee) = Binding();
-        var snapshot = Read<SmesSnapshot>("snapshot.json");
+        var snapshot = Read<SmesSnapshot>(owner, "snapshot.json");
         if (snapshot is not null) Validate(snapshot, assignee);
 
         return queue.Execute(unit =>
@@ -59,7 +59,8 @@ public sealed class SmesWorkItemStore
                 last = snapshot.CapturedAt;
             }
             var today = Today();
-            var items = ReadItems(unit, owner, includeHidden: false).Where(item => item.Source.Assignee == assignee).ToArray();
+            var items = ReadItems(unit, owner, includeHidden: false).Where(item => item.Source.Assignee == assignee)
+                .Select(item => item with { AsOf = today }).ToArray();
             for (var index = 0; index < items.Length; index++)
             {
                 var item = items[index];
@@ -68,6 +69,7 @@ public sealed class SmesWorkItemStore
                 Save(unit, owner, items[index], true);
             }
             var history = ReadItems(unit, owner, includeHidden: true).Where(item => item.Source.Assignee == assignee && item.HasLocalUpdates)
+                .Select(item => item with { AsOf = today })
                 .OrderByDescending(item => item.UpdateHistory.LastOrDefault()?.RecordedAt ??
                     new DateTimeOffset((item.Report?.ActualFinishDate ?? DateOnly.MinValue).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero))
                 .ToArray();
@@ -98,10 +100,10 @@ public sealed class SmesWorkItemStore
 
     public async Task SynchronizeAutomaticallyAsync(CancellationToken cancellationToken)
     {
-        if (account.Account is null) return;
+        if (account.Account is not { } current) return;
         try
         {
-            if (Read<SmesConnection>("connection.json") is { Automatic: true } connection &&
+            if (Read<SmesConnection>(current.UserId.ToString(), "connection.json") is { Automatic: true } connection &&
                 string.Equals(account.Account?.Email, connection.Email?.Trim(), StringComparison.OrdinalIgnoreCase))
                 LastSyncMessage = await SynchronizeAsync(cancellationToken);
         }
@@ -118,17 +120,17 @@ public sealed class SmesWorkItemStore
         try
         {
             var (owner, _) = Binding();
-            var settings = Read<SmesConnection>("connection.json")!;
+            var settings = Read<SmesConnection>(owner, "connection.json")!;
             if (string.IsNullOrWhiteSpace(settings.Url) || string.IsNullOrWhiteSpace(settings.EgoBrowser))
                 return "尚未配置石墨地址或 Ego Lite。";
             var modulePath = Path.Combine(AppContext.BaseDirectory, "Integrations", "smes-shimo.mjs");
             if (!File.Exists(modulePath) || !Path.IsPathFullyQualified(settings.EgoBrowser) || !File.Exists(settings.EgoBrowser) ||
                 !string.Equals(Path.GetFileName(settings.EgoBrowser), "ego-browser.exe", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("未找到 Ego Lite 的 ego-browser.exe，请检查本机同步配置。");
-            Refresh();
+            await Task.Run(Refresh, cancellationToken);
             RequireCurrentOwner(owner);
             var runId = Guid.NewGuid();
-            var options = JsonSerializer.Serialize(new { directory = DirectoryPath, allowWrite = true, runId }, Json);
+            var options = JsonSerializer.Serialize(new { directory = OwnerDirectory(owner), allowWrite = true, runId }, Json);
             var script = $"globalThis.chronoSmesSync={options}; await import({JsonSerializer.Serialize(new Uri(modulePath).AbsoluteUri)});";
             var start = new ProcessStartInfo(settings.EgoBrowser)
             {
@@ -164,9 +166,9 @@ public sealed class SmesWorkItemStore
                 throw new InvalidOperationException(BrowserSyncError(error));
             }
             RequireCurrentOwner(owner);
-            if (Read<SmesSnapshot>("snapshot.json")?.RunId != runId)
+            if (Read<SmesSnapshot>(owner, "snapshot.json")?.RunId != runId)
                 throw new InvalidOperationException("本次同步未取得新的石墨快照，已保留上次同步结果。");
-            Refresh();
+            await Task.Run(Refresh, cancellationToken);
             return LastSyncMessage = output.Split('\n').Select(line => line.Trim()).LastOrDefault(line => line.StartsWith("石墨同步读取", StringComparison.Ordinal)) ?? "石墨同步完成。";
         }
         finally { browserGate.Release(); }
@@ -230,7 +232,7 @@ public sealed class SmesWorkItemStore
     (string Owner, string Assignee) Binding()
     {
         var current = account.Account ?? throw new InvalidOperationException("登录时屿账号后可查看分配给你的 sMES 单。");
-        var binding = Read<SmesConnection>("connection.json");
+        var binding = Read<SmesConnection>(current.UserId.ToString(), "connection.json");
         if (binding is null || string.IsNullOrWhiteSpace(binding.Assignee))
             throw new InvalidOperationException("尚未配置石墨执行人与时屿账号的绑定。");
         if (!string.Equals(binding.Email?.Trim(), current.Email, StringComparison.OrdinalIgnoreCase))
@@ -245,9 +247,15 @@ public sealed class SmesWorkItemStore
 
     DateOnly Today() => DateOnly.FromDateTime(now().ToOffset(SmesWorkItem.BusinessOffset).DateTime);
 
-    T? Read<T>(string name)
+    string OwnerDirectory(string owner)
     {
-        var path = Path.Combine(DirectoryPath, name);
+        var scoped = Path.Combine(DirectoryPath, "accounts", owner);
+        return File.Exists(Path.Combine(scoped, "connection.json")) ? scoped : DirectoryPath;
+    }
+
+    T? Read<T>(string owner, string name)
+    {
+        var path = Path.Combine(OwnerDirectory(owner), name);
         if (!File.Exists(path)) return default;
         using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         return JsonSerializer.Deserialize<T>(input, Json) ?? throw new InvalidDataException("石墨同步文件内容为空。");
@@ -256,7 +264,7 @@ public sealed class SmesWorkItemStore
     void WriteOutbox(string owner, string assignee, IReadOnlyList<SmesWorkItem> items)
     {
         RequireCurrentOwner(owner);
-        var path = Path.Combine(DirectoryPath, "outbox.json");
+        var path = Path.Combine(OwnerDirectory(owner), "outbox.json");
         var pending = items.Where(item => !item.ReportWritten && item.Report is not null && item.Source.Assignee == assignee &&
             SmesWorkItem.NormalizeVersion(item.Report.ExpectedVersion) == SmesWorkItem.NormalizeVersion(item.Source.Version))
             .Select(item => item.Report).ToArray();
@@ -292,8 +300,11 @@ public sealed class SmesWorkItemStore
         return result;
     }
 
-    static SmesWorkItem DeserializeItem(string json) => JsonSerializer.Deserialize<SmesWorkItem>(json, Json)
-        ?? throw new InvalidDataException("sMES 事项记录无效。");
+    static SmesWorkItem DeserializeItem(string json)
+    {
+        var item = JsonSerializer.Deserialize<SmesWorkItem>(json, Json) ?? throw new InvalidDataException("sMES 事项记录无效。");
+        return item.Report is null ? item with { Checks = item.Checks.Select(check => check.RestoreUpdateSelection()).ToArray() } : item;
+    }
 
     static void Save(IUnitOfWork unit, string owner, SmesWorkItem item, bool visible)
     {

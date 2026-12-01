@@ -32,6 +32,7 @@ public sealed class SmesWorkItemTests
     {
         Assert.Equal(count, SmesWorkItem.Template(version).Count);
         Assert.Contains(check, SmesWorkItem.Template(version));
+        Assert.Equal("测试报告", SmesWorkItem.Template(version)[^1]);
         Assert.Empty(SmesWorkItem.Template("5.0"));
         Assert.Empty(SmesWorkItem.Template(""));
     }
@@ -52,6 +53,15 @@ public sealed class SmesWorkItemTests
         Assert.Equal(IslandIndicatorState.PendingTodo, tested.GetReminderIndicator(midnight));
         Assert.Null(tested.ActiveOverdueSince);
         Assert.Null(item.Refresh(tested.Source, due.AddDays(1)).OverdueSince);
+
+        var late = item.Refresh(item.Source, due.AddDays(1));
+        var extended = late.Refresh(late.Source with { DueDate = due.AddDays(4) }, due.AddDays(2));
+        Assert.Null(extended.ActiveOverdueSince);
+        Assert.Equal(due.AddDays(1), extended.OverdueSince);
+        Assert.Equal(IslandIndicatorState.PendingTodo, extended.GetReminderIndicator(midnight.AddDays(1)));
+        Assert.Equal(due.AddDays(5), extended.Refresh(extended.Source, due.AddDays(5)).ActiveOverdueSince);
+        Assert.Equal(due, extended.Refresh(extended.Source with { DueDate = due.AddDays(-1) }, due).ActiveOverdueSince);
+        Assert.Null(extended.Refresh(extended.Source with { DueDate = null }, due.AddDays(5)).ActiveOverdueSince);
 
         var reported = item with { Report = new SmesReport(Guid.NewGuid(), item.Source.Id, item.Source.Assignee, "7.0",
             due, "", null, null, null) };
@@ -87,11 +97,33 @@ public sealed class SmesWorkItemTests
             Assert.Equal(today, items[0].OverdueSince);
             Assert.Null(items[1].OverdueSince);
 
-            var checks = items[0].Checks.Select(check => check with { Status = SmesCheckStatus.Confirmed }).ToArray();
-            checks[0] = checks[0] with { Detail = "BP/交付" };
+            var checks = items[0].Checks.ToArray();
+            Assert.All(checks[..^1], check => Assert.Equal(SmesCheckStatus.NotApplicable, check.Status));
+            Assert.Equal(SmesCheckStatus.Pending, checks[^1].Status);
+
+            checks[0] = checks[0] with { Status = SmesCheckStatus.LegacyPending, Detail = "BP/交付" };
+            checks[1] = checks[1] with { Status = SmesCheckStatus.LegacyPending };
             checks[^1] = checks[^1] with { Status = SmesCheckStatus.NotApplicable };
-            Assert.Throws<InvalidOperationException>(() => store.ConfirmReport(first.Id, checks));
-            checks[^1] = checks[^1] with { Detail = "无需单独测试报告" };
+            store.SaveChecks(first.Id, checks);
+            checks = store.Refresh().Items[0].Checks.ToArray();
+            Assert.Equal(new SmesCheck("BP定版", SmesCheckStatus.Pending, "BP/交付"), checks[0]);
+            Assert.Equal(SmesCheckStatus.NotApplicable, checks[1].Status);
+            Assert.Equal(SmesCheckStatus.Pending, checks[^1].Status);
+
+            checks[0] = checks[0] with { Status = SmesCheckStatus.Confirmed };
+            checks[2] = checks[2] with { Detail = "旧草稿说明" };
+            checks[^1] = checks[^1] with { Status = SmesCheckStatus.NotApplicable, Detail = " " };
+            checks[1] = checks[1] with { Status = SmesCheckStatus.Pending };
+            var incomplete = Assert.Throws<InvalidOperationException>(() => store.ConfirmReport(first.Id, checks));
+            Assert.Equal("请填写测试报告文件名、路径或链接。请完成核对（页面设计定版、测试报告）。", incomplete.Message);
+            Assert.Null(store.Refresh().Items[0].Report);
+            checks[^1] = checks[^1] with { Status = SmesCheckStatus.Confirmed };
+            Assert.StartsWith("请填写测试报告", Assert.Throws<InvalidOperationException>(() => store.ConfirmReport(first.Id, checks)).Message);
+            checks[^1] = checks[^1] with { Detail = "验收报告.docx" };
+            Assert.Equal("请完成核对（页面设计定版）。", Assert.Throws<InvalidOperationException>(() => store.ConfirmReport(first.Id, checks)).Message);
+            store.SaveChecks(first.Id, checks);
+            Assert.Equal(SmesCheckStatus.Pending, store.Refresh().Items[0].Checks[1].Status);
+            checks[1] = checks[1] with { Status = SmesCheckStatus.NotApplicable };
             store.SaveChecks(first.Id, checks);
             Assert.Equal(checks, store.Refresh().Items[0].Checks);
             store.ConfirmReport(first.Id, checks);
@@ -99,7 +131,7 @@ public sealed class SmesWorkItemTests
             Assert.Equal("报工待回写", pending.Status);
             Assert.Equal(second.Id, Assert.Single(store.ReadPendingReminders()).Source.Id);
             Assert.Equal(today, pending.Report!.ActualFinishDate);
-            Assert.Equal("BP定版：BP/交付\n测试报告：不适用 · 无需单独测试报告", pending.Report.UpdateDirectory);
+            Assert.Equal("BP定版：BP/交付\n测试报告：验收报告.docx", pending.Report.UpdateDirectory);
             Assert.Equal(new[] { "88", "测试区" }, pending.UpdateHistory.Select(update => update.Area));
             Assert.All(pending.UpdateHistory, update => Assert.False(update.Confirmed));
             Assert.Throws<InvalidOperationException>(() => store.ConfirmReport(first.Id, checks));
@@ -159,6 +191,13 @@ public sealed class SmesWorkItemTests
             Assert.Contains(store.Refresh().History, item => item.Source.Id == "r5" && Assert.Single(item.UpdateHistory).Confirmed);
             Write("connection.json", new SmesConnection("other@example.test", assignee));
             Assert.Throws<InvalidOperationException>(() => store.Refresh());
+            var scoped = Directory.CreateDirectory(Path.Combine(fullPath, "accounts", account.Account!.UserId.ToString())).FullName;
+            var legacyQueue = File.ReadAllText(Path.Combine(fullPath, "outbox.json"));
+            File.WriteAllText(Path.Combine(scoped, "connection.json"), JsonSerializer.Serialize(new SmesConnection(email, assignee), Json));
+            File.WriteAllText(Path.Combine(scoped, "snapshot.json"), JsonSerializer.Serialize(new SmesSnapshot(assignee, now.AddDays(1), [second]), Json));
+            Assert.Equal(second.Id, Assert.Single(store.Refresh().Items).Source.Id);
+            Assert.True(File.Exists(Path.Combine(scoped, "outbox.json")));
+            Assert.Equal(legacyQueue, File.ReadAllText(Path.Combine(fullPath, "outbox.json")));
 
             void Snapshot(DateTimeOffset at, params SmesSourceRecord[] rows) => Write("snapshot.json", new SmesSnapshot(assignee, at, rows));
             void Write<T>(string file, T value) => File.WriteAllText(Path.Combine(fullPath, file), JsonSerializer.Serialize(value, Json));

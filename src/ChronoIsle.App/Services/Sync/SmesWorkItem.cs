@@ -1,8 +1,22 @@
 namespace ChronoIsle.App.Services.Sync;
 
-public enum SmesCheckStatus { Pending, Confirmed, NotApplicable }
+public enum SmesCheckStatus { LegacyPending = 0, Confirmed = 1, NotApplicable = 2, Pending = 3 }
 
-public sealed record SmesCheck(string Name, SmesCheckStatus Status, string? Detail);
+public sealed record SmesCheck(string Name, SmesCheckStatus Status, string? Detail)
+{
+    internal const string TestReportName = "测试报告";
+    internal bool IsTestReport => Name == TestReportName;
+
+    internal SmesCheck RestoreUpdateSelection()
+    {
+        // 旧版用 0 初始化所有模块，有填写内容的旧草稿继续等待核对。
+        if (Status == SmesCheckStatus.LegacyPending)
+            return this with { Status = IsTestReport || !string.IsNullOrWhiteSpace(Detail) ? SmesCheckStatus.Pending : SmesCheckStatus.NotApplicable };
+        if (IsTestReport && Status == SmesCheckStatus.NotApplicable)
+            return this with { Status = SmesCheckStatus.Pending };
+        return this;
+    }
+}
 
 public sealed record SmesSourceRecord(string Id, string Assignee, string Title, string? Description, string? Customer,
     string? Ticket, string? Version, DateOnly? DueDate, string Progress, decimal? ProgressPercent,
@@ -51,7 +65,9 @@ public sealed record SmesWorkItem(SmesSourceRecord Source, SmesCheck[] Checks, D
     public bool CanEdit => NeedsReport && Template(Source.Version).Count > 0;
 
     internal bool HasReportDeadline => NeedsReport && Source.DueDate is not null && !Source.Areas.Contains("测试区");
-    internal DateOnly? ActiveOverdueSince => HasReportDeadline ? OverdueSince : null;
+    // OverdueSince 保存首次逾期历史，当前状态按最新截止日期重新判断。
+    internal DateOnly AsOf { get; init; } = DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(BusinessOffset).DateTime);
+    internal DateOnly? ActiveOverdueSince => HasReportDeadline && Source.DueDate is { } due && due < AsOf ? due.AddDays(1) : null;
 
     // 石墨只有截止日期，按北京时间当天结束判断临期和逾期。
     internal DateTimeOffset? ReminderDeadline => HasReportDeadline && Source.DueDate is { } date
@@ -101,10 +117,11 @@ public sealed record SmesWorkItem(SmesSourceRecord Source, SmesCheck[] Checks, D
     {
         var template = Template(source.Version);
         var checks = Report is not null || template.SequenceEqual(Checks.Select(check => check.Name))
-            ? Checks : template.Select(name => new SmesCheck(name, SmesCheckStatus.Pending, null)).ToArray();
+            ? Checks : template.Select(name => new SmesCheck(name,
+                name == SmesCheck.TestReportName ? SmesCheckStatus.Pending : SmesCheckStatus.NotApplicable, null)).ToArray();
         var updates = Updates?.Select(update => !update.Confirmed && source.Areas.Contains(update.Area)
             ? update with { Confirmed = true } : update).ToArray();
-        var item = this with { Source = source, Checks = checks, Updates = updates, ReportWritten = ReportWritten || Report?.Matches(source) == true };
+        var item = this with { Source = source, AsOf = today, Checks = checks, Updates = updates, ReportWritten = ReportWritten || Report?.Matches(source) == true };
         // 预计完成日期是报工截止日。正式区发布晚于报工时，保留原来的逾期结论。
         var workDate = Report?.ActualFinishDate ?? (IsAssignedWork(source.Progress) ? today : source.ActualFinishDate);
         if (item.OverdueSince is null && !source.Areas.Contains("测试区") && source.DueDate is { } due && workDate > due)
@@ -121,12 +138,11 @@ public sealed record SmesWorkItem(SmesSourceRecord Source, SmesCheck[] Checks, D
 
     internal SmesWorkItem ConfirmReport(DateTimeOffset timestamp)
     {
-        if (!CanEdit || Checks.Any(check => check.Status != SmesCheckStatus.Confirmed &&
-            (check.Status != SmesCheckStatus.NotApplicable || string.IsNullOrWhiteSpace(check.Detail))))
-            throw new InvalidOperationException("请逐项确认清单，并为所有不适用项填写原因。");
+        if (!CanEdit) throw new InvalidOperationException("石墨记录或清单已变更，请刷新后重新确认。");
+        if (ReportChecklistIssue(Checks) is { } issue) throw new InvalidOperationException(issue);
 
-        var directory = string.Join("\n", Checks.Where(check => !string.IsNullOrWhiteSpace(check.Detail)).Select(check =>
-            $"{check.Name}：{(check.Status == SmesCheckStatus.NotApplicable ? "不适用 · " : "")}{check.Detail}"));
+        var directory = string.Join("\n", Checks.Where(check => check.Status == SmesCheckStatus.Confirmed &&
+            !string.IsNullOrWhiteSpace(check.Detail)).Select(check => $"{check.Name}：{check.Detail}"));
         var today = DateOnly.FromDateTime(timestamp.ToOffset(BusinessOffset).DateTime);
         var updates = ReportAreas.Select(area => new SmesAreaUpdate(Guid.NewGuid(), area, timestamp,
             FromReport: true, Confirmed: Source.Areas.Contains(area)));
@@ -136,6 +152,20 @@ public sealed record SmesWorkItem(SmesSourceRecord Source, SmesCheck[] Checks, D
                 Source.ProgressPercent, Source.ActualFinishDate, Source.UpdateDirectory, RequiresDefaultUpdates: true),
             Updates = [.. UpdateHistory, .. updates]
         };
+    }
+
+    internal static string? ReportChecklistIssue(IReadOnlyList<SmesCheck> checks)
+    {
+        var missingReport = !checks.Any(check => check.IsTestReport && !string.IsNullOrWhiteSpace(check.Detail));
+        var pending = checks.Where(check => check.Status != SmesCheckStatus.Confirmed &&
+            (check.IsTestReport || check.Status != SmesCheckStatus.NotApplicable))
+            .Select(check => check.Name).ToArray();
+        if (!missingReport && pending.Length == 0) return null;
+
+        var messages = new List<string>();
+        if (missingReport) messages.Add("请填写测试报告文件名、路径或链接");
+        if (pending.Length > 0) messages.Add($"请完成核对（{string.Join("、", pending)}）");
+        return string.Join("。", messages) + "。";
     }
 
     internal SmesWorkItem AddUpdate(string area, DateTimeOffset timestamp)

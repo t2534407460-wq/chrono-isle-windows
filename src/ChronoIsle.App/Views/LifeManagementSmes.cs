@@ -6,7 +6,6 @@ using System.Windows.Controls;
 using System.Windows.Threading;
 using ChronoIsle.App.Services.Sync;
 using ComboBox = System.Windows.Controls.ComboBox;
-using MessageBox = System.Windows.MessageBox;
 
 namespace ChronoIsle.App.Views;
 
@@ -14,6 +13,9 @@ public partial class LifeManagementWindow
 {
     readonly Button smesTab = new() { Content = SmesWorkItem.Category, Padding = new Thickness(12, 5, 12, 5), Margin = new Thickness(8, 0, 0, 0) };
     readonly DispatcherTimer smesRefresh = new() { Interval = TimeSpan.FromSeconds(30) };
+    long lastWorkbenchScroll;
+    int smesRenderVersion;
+    bool readingSmes;
     readonly StackPanel smesOverview = new();
     readonly TextBlock smesEmpty = new() { TextWrapping = TextWrapping.Wrap };
     static readonly (string Label, Func<SmesWorkItem, bool> Matches)[] SmesStatusFilters =
@@ -44,10 +46,35 @@ public partial class LifeManagementWindow
         smesTab.Style = (Style)FindResource("Button.Secondary");
         smesTab.Click += (_, _) => OpenSmes();
         ((StackPanel)NowTab.Parent).Children.Add(smesTab);
-        smesRefresh.Tick += (_, _) =>
+        void TrackScroll(object sender, ScrollChangedEventArgs e)
         {
-            if (showingSmes) RefreshSmes(force: false);
-            else RefreshSmesOverview();
+            if (e.VerticalChange != 0) lastWorkbenchScroll = Environment.TickCount64;
+        }
+        SmesScroller.ScrollChanged += TrackScroll;
+        ItemsScroller.ScrollChanged += TrackScroll;
+        smesRefresh.Tick += async (_, _) =>
+        {
+            if (readingSmes || Environment.TickCount64 - lastWorkbenchScroll < 1500) return;
+            var version = smesRenderVersion;
+            var owner = store.ReminderOwner;
+            readingSmes = true;
+            try
+            {
+                var snapshot = await Task.Run(store.Refresh);
+                if (!IsLoaded || !smesRefresh.IsEnabled || version != smesRenderVersion || owner != store.ReminderOwner ||
+                    Environment.TickCount64 - lastWorkbenchScroll < 1500) return;
+                if (showingSmes) RefreshSmes(force: false, snapshot: snapshot);
+                else RefreshSmesOverview(snapshot);
+            }
+            catch (Exception ex) when (IsSmesSyncError(ex))
+            {
+                if (IsLoaded && showingSmes && version == smesRenderVersion && owner == store.ReminderOwner)
+                {
+                    SmesSyncStatus.Text = SmesError(ex);
+                    SmesSyncStatus.Visibility = Visibility.Visible;
+                }
+            }
+            finally { readingSmes = false; }
         };
         Closed += (_, _) => smesRefresh.Stop();
     }
@@ -70,12 +97,13 @@ public partial class LifeManagementWindow
         RefreshSmesOverview();
     }
 
-    void RefreshSmesOverview()
+    void RefreshSmesOverview(SmesWorkItems? snapshot = null)
     {
+        smesRenderVersion++;
         smesOverview.Children.Clear();
         try
         {
-            var current = smesStore?.Refresh();
+            var current = snapshot ?? smesStore?.Refresh();
             if (current is null) return;
             foreach (var item in current.Items.Where(item => item.IsPendingInWorkbench))
             {
@@ -87,16 +115,29 @@ public partial class LifeManagementWindow
         catch (Exception ex) when (IsSmesSyncError(ex)) { /* The source tab displays the full sync state. */ }
     }
 
-    void RefreshSmes(bool force, string? expandId = null)
+    void RefreshSmes(bool force, string? expandId = null, SmesWorkItems? snapshot = null)
     {
         if (smesStore is null) return;
+        smesRenderVersion++;
         try
         {
-            var current = smesStore.Refresh();
+            var current = snapshot ?? smesStore.Refresh();
             // 自动刷新避免覆盖正在编辑的清单。保存和报工前，数据层仍会重新核对石墨快照。
-            if (!force && (SmesItems.Children.OfType<Expander>().Any(card => card.IsExpanded && card.Tag is true) ||
-                renderedSmes is { } previous && previous.LastSnapshot == current.LastSnapshot && renderedSmesMessage == smesStore.LastSyncMessage &&
-                previous.Items.Select(item => (item.Source.Id, item.ActiveOverdueSince)).SequenceEqual(current.Items.Select(item => (item.Source.Id, item.ActiveOverdueSince))))) return;
+            if (!force && SmesItems.Children.OfType<Expander>().Any(card => card.IsExpanded && card.Tag is true))
+            {
+                foreach (var card in SmesItems.Children.OfType<Expander>())
+                {
+                    var prior = (SmesWorkItem)card.DataContext;
+                    var latest = current.Items.FirstOrDefault(item => item.Source.Id == prior.Source.Id);
+                    if (latest is null || (prior.Source.DueDate == latest.Source.DueDate && prior.ActiveOverdueSince == latest.ActiveOverdueSince)) continue;
+                    card.DataContext = latest;
+                    card.Header = BuildSmesHeading(latest);
+                }
+                ApplySmesFilters();
+                return;
+            }
+            if (!force && renderedSmes is { } previous && previous.LastSnapshot == current.LastSnapshot && renderedSmesMessage == smesStore.LastSyncMessage &&
+                previous.Items.Select(item => (item.Source.Id, item.ActiveOverdueSince)).SequenceEqual(current.Items.Select(item => (item.Source.Id, item.ActiveOverdueSince)))) return;
 
             renderedSmes = current;
             renderedSmesMessage = smesStore.LastSyncMessage;
@@ -195,6 +236,15 @@ public partial class LifeManagementWindow
 
     Expander BuildSmesCard(SmesWorkItem item, bool expanded, bool inSource)
     {
+        var card = new Expander { Header = BuildSmesHeading(item), DataContext = item, Tag = inSource && item.CanEdit,
+            Style = (Style)FindResource("SmesCard"), Margin = new Thickness(0, 0, 0, 5) };
+        card.Expanded += (_, _) => card.Content ??= BuildSmesChecklist(item, inSource);
+        card.IsExpanded = expanded;
+        return card;
+    }
+
+    Grid BuildSmesHeading(SmesWorkItem item)
+    {
         var source = item.Source;
         var heading = new Grid { Margin = new Thickness(3, 0, 0, 0) };
         heading.ColumnDefinitions.Add(new ColumnDefinition());
@@ -242,11 +292,7 @@ public partial class LifeManagementWindow
             heading.Children.Add(label);
         }
 
-        var card = new Expander { Header = heading, DataContext = item, Tag = inSource && item.CanEdit,
-            Style = (Style)FindResource("SmesCard"), Margin = new Thickness(0, 0, 0, 5) };
-        card.Expanded += (_, _) => card.Content ??= BuildSmesChecklist(item, inSource);
-        card.IsExpanded = expanded;
-        return card;
+        return heading;
     }
 
     static string SmesStatus(SmesWorkItem item) => item.Status +
@@ -266,43 +312,86 @@ public partial class LifeManagementWindow
             return content;
         }
 
+        var canEdit = inSource && item.CanEdit;
         content.Children.Add(SetThemeResource(new TextBlock
         {
-            Text = $"{SmesWorkItem.ChecklistVersion(item.Report?.ExpectedVersion ?? item.Source.Version)} 版本确认清单",
+            Text = $"本次更新确认清单 · {SmesWorkItem.ChecklistVersion(item.Report?.ExpectedVersion ?? item.Source.Version)}",
             FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6)
         }, TextBlock.ForegroundProperty, "Brush.TextPrimary"));
+        if (canEdit)
+            content.Children.Add(SetThemeResource(new TextBlock
+            {
+                Text = "只需核对本次更新的模块。测试报告每次必填。",
+                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8)
+            }, TextBlock.ForegroundProperty, "Brush.TextSecondary"));
 
-        var editors = new List<(string Name, ComboBox Status, TextBox Detail)>();
+        var statusTemplate = (DataTemplate)FindResource("SmesChecklistStatus");
+        SmesCheckStatus[] moduleStatuses = [SmesCheckStatus.NotApplicable, SmesCheckStatus.Pending, SmesCheckStatus.Confirmed];
+        SmesCheckStatus[] reportStatuses = [SmesCheckStatus.Pending, SmesCheckStatus.Confirmed];
+        var editors = new List<(string Name, ComboBox Status, TextBox Detail, TextBlock Hint)>();
         foreach (var check in item.Checks)
         {
             var row = new Grid { Margin = new Thickness(0, 0, 0, 6) };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(134) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(110) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.Children.Add(new TextBlock { Text = check.Name, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
-            var status = new ComboBox { ItemsSource = new[] { "待确认", "已确认", "不适用" }, SelectedIndex = (int)check.Status, IsEnabled = inSource && item.CanEdit, Margin = new Thickness(0, 0, 8, 0) };
+            row.Children.Add(new TextBlock { Text = canEdit && check.IsTestReport ? $"{check.Name}（必填）" : check.Name,
+                VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
+            var status = new ComboBox { ItemsSource = canEdit && check.IsTestReport ? reportStatuses : moduleStatuses,
+                SelectedItem = check.Status == SmesCheckStatus.LegacyPending ? SmesCheckStatus.Pending : check.Status,
+                ItemTemplate = statusTemplate, IsEnabled = canEdit, Margin = new Thickness(0, 0, 8, 0) };
             AutomationProperties.SetName(status, $"{check.Name}确认状态");
             Grid.SetColumn(status, 1);
             row.Children.Add(status);
-            var detail = new TextBox { Text = check.Detail ?? "", IsReadOnly = !inSource || !item.CanEdit, TextWrapping = TextWrapping.Wrap,
-                ToolTip = "填写更新路径或说明。选择不适用时填写原因。", Style = (Style)FindResource("EditableInput") };
-            AutomationProperties.SetName(detail, $"{check.Name}路径或说明");
-            Grid.SetColumn(detail, 2);
-            row.Children.Add(detail);
+            var detail = new TextBox { Text = check.Detail ?? "", IsReadOnly = !canEdit, TextWrapping = TextWrapping.Wrap,
+                Style = (Style)FindResource("EditableInput") };
+            AutomationProperties.SetName(detail, check.IsTestReport ? "测试报告文件名、路径或链接" : $"{check.Name}更新路径或说明");
+            var hint = SetThemeResource(new TextBlock { IsHitTestVisible = false, Visibility = Visibility.Collapsed,
+                Margin = new Thickness(9, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis }, TextBlock.ForegroundProperty, "Brush.TextSecondary");
+            var detailCell = new Grid();
+            detailCell.Children.Add(detail);
+            detailCell.Children.Add(hint);
+            Grid.SetColumn(detailCell, 2);
+            row.Children.Add(detailCell);
             content.Children.Add(row);
-            editors.Add((check.Name, status, detail));
+            editors.Add((check.Name, status, detail, hint));
         }
-        if (!inSource || !item.CanEdit) return content;
+        if (!canEdit) return content;
 
+        var reportHelp = SetThemeResource(new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 0) },
+            TextBlock.ForegroundProperty, "Brush.Danger");
+        content.Children.Add(reportHelp);
         var actions = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
         var save = new Button { Content = "保存清单", Margin = new Thickness(0, 0, 8, 0) };
         var report = new Button { Content = "报工", Style = (Style)FindResource("Button.Primary") };
         actions.Children.Add(save);
         actions.Children.Add(report);
         content.Children.Add(actions);
-        SmesCheck[] ReadChecks() => editors.Select(editor => new SmesCheck(editor.Name, (SmesCheckStatus)editor.Status.SelectedIndex, editor.Detail.Text)).ToArray();
-        void UpdateReport() => report.IsEnabled = ReadChecks().All(check => check.Status == SmesCheckStatus.Confirmed ||
-            check.Status == SmesCheckStatus.NotApplicable && !string.IsNullOrWhiteSpace(check.Detail));
+        SmesCheck[] ReadChecks() => editors.Select(editor => new SmesCheck(editor.Name,
+            editor.Status.SelectedItem is SmesCheckStatus selected ? selected : SmesCheckStatus.Pending, editor.Detail.Text)).ToArray();
+        void UpdateReport()
+        {
+            var checks = ReadChecks();
+            for (var index = 0; index < checks.Length; index++)
+            {
+                var editor = editors[index];
+                var check = checks[index];
+                var skipped = !check.IsTestReport && check.Status == SmesCheckStatus.NotApplicable;
+                var hint = check.IsTestReport ? "测试报告文件名、路径或链接（必填）" : "更新路径或说明（选填）";
+                editor.Detail.IsEnabled = !skipped;
+                editor.Hint.Text = hint;
+                editor.Hint.Visibility = !skipped && editor.Detail.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+                AutomationProperties.SetHelpText(editor.Detail, skipped ? "本次不更新" : hint);
+                if (check.IsTestReport && string.IsNullOrWhiteSpace(check.Detail))
+                    SetThemeResource(editor.Detail, TextBox.BorderBrushProperty, "Brush.Danger");
+                else editor.Detail.ClearValue(TextBox.BorderBrushProperty);
+            }
+            var issue = SmesWorkItem.ReportChecklistIssue(checks);
+            report.IsEnabled = issue is null;
+            reportHelp.Text = issue ?? "";
+            reportHelp.Visibility = issue is null ? Visibility.Collapsed : Visibility.Visible;
+        }
         foreach (var editor in editors)
         {
             editor.Status.SelectionChanged += (_, _) => UpdateReport();
@@ -312,9 +401,19 @@ public partial class LifeManagementWindow
         save.Click += (_, _) => SaveSmes(item.Source.Id, ReadChecks(), report: false);
         report.Click += async (_, _) =>
         {
-            if (MessageBox.Show(this, "确认此需求已报工？同步后将更新石墨的进展、进度、实际完成日期和更新目录，并将 88 和测试区加入更新进度。", "确认报工",
-                MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
-                if (SaveSmes(item.Source.Id, ReadChecks(), report: true)) await SyncSmes(item.Source.Id);
+            var prompt = new StackPanel();
+            prompt.Children.Add(new TextBlock { Text = item.Source.Title, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+            prompt.Children.Add(new TextBlock { Text = "石墨将标为已完成、进度 100%，填写报工日期和更新目录，并标记 88 和测试区已更新。",
+                Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap });
+            var buttons = new WrapPanel { HorizontalAlignment = System.Windows.HorizontalAlignment.Right };
+            var dialog = DialogLayout.Create("确认报工", this, prompt, buttons, 440, 220);
+            var cancel = new Button { Content = "返回清单", IsCancel = true, Style = (Style)FindResource("Button.Secondary") };
+            var confirm = new Button { Content = "确认报工", Style = (Style)FindResource("Button.Primary"), Margin = new Thickness(8, 0, 0, 0) };
+            confirm.Click += (_, _) => dialog.DialogResult = true;
+            buttons.Children.Add(cancel);
+            buttons.Children.Add(confirm);
+            dialog.Loaded += (_, _) => cancel.Focus();
+            if (dialog.ShowDialog() == true && SaveSmes(item.Source.Id, ReadChecks(), report: true)) await SyncSmes(item.Source.Id);
         };
         return content;
     }
@@ -410,6 +509,7 @@ public partial class LifeManagementWindow
         }
     }
 
-    static bool IsSmesSyncError(Exception ex) => ex is InvalidOperationException or IOException or UnauthorizedAccessException or JsonException or System.ComponentModel.Win32Exception;
+    static bool IsSmesSyncError(Exception ex) => ex is InvalidOperationException or IOException or UnauthorizedAccessException or JsonException or
+        Microsoft.Data.Sqlite.SqliteException or System.ComponentModel.Win32Exception;
     static string SmesError(Exception ex) => ex is JsonException or UnauthorizedAccessException ? "石墨同步文件无法读取，请检查本机同步配置。" : ex.Message;
 }

@@ -238,7 +238,7 @@ public sealed class TodayDashboardCardTests
                     live.Left = SystemParameters.WorkArea.Left + 50; live.Top = SystemParameters.WorkArea.Top + 60;
                     live.OpenTodayPanel();
                     ((Button)live.FindName("ExpandedPinButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    foreach (var timer in new[] { "clockTimer", "focusTimer", "collapseTimer" })
+                    foreach (var timer in new[] { "clockTimer", "collapseTimer" })
                         ((DispatcherTimer)typeof(LifeIslandWindow).GetField(timer, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(live)!).Stop();
                     live.EnableWeeklyReportHistory();
                     PumpFor(live, TimeSpan.FromMilliseconds(350));
